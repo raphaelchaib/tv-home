@@ -32,6 +32,7 @@ echo "built $B/tvhome.apk ($(wc -c < "$B/tvhome.apk") bytes)"
 # Install commands, run one per shell call (chained pm calls can silently stop early).
 CMDS=(
   "pm grant com.mihir.tvhome android.permission.ACCESS_FINE_LOCATION"
+  "appops set com.mihir.tvhome GET_USAGE_STATS allow"
   "cmd notification allow_listener com.mihir.tvhome/.MediaListenerService"
   "cmd package set-home-activity --user 0 com.mihir.tvhome/.MainActivity"
   "pm disable-user --user 0 $STOCK_LAUNCHER"

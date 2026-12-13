@@ -3,6 +3,8 @@ package com.mihir.tvhome;
 import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.usage.UsageStats;
+import android.app.usage.UsageStatsManager;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -85,12 +87,15 @@ public class MainActivity extends Activity {
     private final Map<String, Integer> colorCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final List<View> dockCards = new ArrayList<>();
     private final List<View> gridCards = new ArrayList<>();
+    private final List<View> recentCards = new ArrayList<>();
     private final List<View> pills = new ArrayList<>();
 
     private HomeScrollView scroll;
     private LinearLayout content, dockRow;
     private FrameLayout hero;
     private LinearLayout grid;
+    private LinearLayout recentRow;
+    private TextView recentLabel;
     private View glow;
     private ImageView wallBack, wallFront;
     private View gridShade;
@@ -358,6 +363,20 @@ public class MainActivity extends Activity {
         dockRow.setBackground(band);
         bottom.addView(dockRow, new LinearLayout.LayoutParams(-1, -2));
 
+        // Recently used apps: sits between the dock and the full app list.
+        recentLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
+        recentLabel.setText("RECENTES");
+        recentLabel.setLetterSpacing(0.22f);
+        recentLabel.setVisibility(View.GONE);
+        content.addView(recentLabel, llp(-2, -2, dp(68), dp(4), 0, dp(14)));
+
+        recentRow = new LinearLayout(this);
+        recentRow.setOrientation(LinearLayout.HORIZONTAL);
+        recentRow.setClipChildren(false);
+        recentRow.setClipToPadding(false);
+        recentRow.setVisibility(View.GONE);
+        content.addView(recentRow, llp(-1, -2, dp(68), 0, dp(68), dp(30)));
+
         appsLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
         appsLabel.setText("ALL APPS");
         appsLabel.setLetterSpacing(0.22f);
@@ -471,6 +490,7 @@ public class MainActivity extends Activity {
     private static final class AppSet {
         final List<App> dock = new ArrayList<>();
         final List<App> rest = new ArrayList<>();
+        final List<App> recent = new ArrayList<>();
     }
 
     /** Worker thread: package query, label/banner load and glow colour sampling. */
@@ -496,13 +516,47 @@ public class MainActivity extends Activity {
             try { f.get(); } catch (Exception ignored) { }
         }
         AppSet set = new AppSet();
+        Map<String, App> allApps = new HashMap<>(byPkg);
         for (String p : dockApps) {
             App a = byPkg.remove(p);
             if (a != null) set.dock.add(a);
         }
         set.rest.addAll(byPkg.values());
         Collections.sort(set.rest, (x, y) -> x.label.compareToIgnoreCase(y.label));
+
+        // Recently used apps, newest first (needs usage access; empty without it).
+        Map<String, Long> lastUsed = recentLastUsed();
+        if (!lastUsed.isEmpty()) {
+            List<Map.Entry<String, Long>> byTime = new ArrayList<>(lastUsed.entrySet());
+            Collections.sort(byTime, (x, y) -> Long.compare(y.getValue(), x.getValue()));
+            for (Map.Entry<String, Long> e : byTime) {
+                if (set.recent.size() >= cols) break;
+                App a = allApps.get(e.getKey());
+                if (a == null) continue;
+                set.recent.add(a);
+            }
+        }
         return set;
+    }
+
+    /** Worker thread: last-used time per package, or empty when usage access is not granted. */
+    private Map<String, Long> recentLastUsed() {
+        Map<String, Long> out = new HashMap<>();
+        try {
+            UsageStatsManager usm = (UsageStatsManager) getSystemService(USAGE_STATS_SERVICE);
+            if (usm == null) return out;
+            long now = System.currentTimeMillis();
+            List<UsageStats> stats = usm.queryUsageStats(
+                    UsageStatsManager.INTERVAL_BEST, now - 30L * 24 * 60 * 60 * 1000, now);
+            if (stats == null) return out;
+            for (UsageStats s : stats) {
+                long t = s.getLastTimeUsed();
+                if (t <= 0) continue;
+                Long prev = out.get(s.getPackageName());
+                if (prev == null || t > prev) out.put(s.getPackageName(), t);
+            }
+        } catch (RuntimeException ignored) { }
+        return out;
     }
 
     /** Worker thread: banner/icon and glow colour for one app. */
@@ -523,11 +577,13 @@ public class MainActivity extends Activity {
 
         dockRow.removeAllViews();
         grid.removeAllViews();
+        recentRow.removeAllViews();
         dockCards.clear();
         gridCards.clear();
+        recentCards.clear();
 
         for (int i = 0; i < dock.size(); i++) {
-            View tile = tile(dock.get(i), true);
+            View tile = tile(dock.get(i), dockCards, true);
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
             p.setMargins(i == 0 ? 0 : dp(10), 0, i == dock.size() - 1 ? 0 : dp(10), 0);
             dockRow.addView(tile, p);
@@ -541,7 +597,7 @@ public class MainActivity extends Activity {
                 row.setClipToPadding(false);
                 grid.addView(row, llp(-1, -2, 0, 0, 0, dp(26)));
             }
-            View tile = tile(rest.get(i), false);
+            View tile = tile(rest.get(i), gridCards, false);
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
             p.setMargins(i % cols == 0 ? 0 : dp(10), 0, i % cols == cols - 1 ? 0 : dp(10), 0);
             row.addView(tile, p);
@@ -552,6 +608,23 @@ public class MainActivity extends Activity {
             p.setMargins(dp(10), 0, i == cols - 1 ? 0 : dp(10), 0);
             row.addView(new View(this), p);
         }
+        // Recently used apps, between the dock and the full list.
+        if (!set.recent.isEmpty()) {
+            for (int i = 0; i < set.recent.size(); i++) {
+                View tile = tile(set.recent.get(i), recentCards, false);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
+                p.setMargins(i == 0 ? 0 : dp(10), 0, i == set.recent.size() - 1 ? 0 : dp(10), 0);
+                recentRow.addView(tile, p);
+            }
+            for (int i = set.recent.size(); i < cols; i++) {
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 1, 1f);
+                p.setMargins(dp(10), 0, i == cols - 1 ? 0 : dp(10), 0);
+                recentRow.addView(new View(this), p);
+            }
+        }
+        recentRow.setVisibility(set.recent.isEmpty() ? View.GONE : View.VISIBLE);
+        recentLabel.setVisibility(set.recent.isEmpty() ? View.GONE : View.VISIBLE);
+
         appsLabel.setVisibility(rest.isEmpty() ? View.GONE : View.VISIBLE);
         wireFocus();
 
@@ -563,7 +636,7 @@ public class MainActivity extends Activity {
     }
 
     /** A 16:9 card with the app's banner; the name shows under it while focused. */
-    private View tile(App app, boolean inDock) {
+    private View tile(App app, List<View> bucket, boolean inDock) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setClipChildren(false);
@@ -642,13 +715,13 @@ public class MainActivity extends Activity {
             }
         });
 
-        (inDock ? dockCards : gridCards).add(card);
+        bucket.add(card);
         return box;
     }
 
     /** Explicit D-pad targets: one row per press, ends of rows and of the top bar don't wrap. */
     private void wireFocus() {
-        int d = dockCards.size(), g = gridCards.size();
+        int d = dockCards.size(), g = gridCards.size(), rc = recentCards.size();
         for (int i = 0; i < pills.size(); i++) {
             View p = pills.get(i);
             p.setNextFocusLeftId(i == 0 ? p.getId() : pills.get(i - 1).getId());
@@ -662,15 +735,23 @@ public class MainActivity extends Activity {
             c.setNextFocusUpId(topId);
             c.setNextFocusLeftId(i == 0 ? c.getId() : dockCards.get(i - 1).getId());
             c.setNextFocusRightId(i == d - 1 ? c.getId() : dockCards.get(i + 1).getId());
+            c.setNextFocusDownId(rc > 0 ? recentCards.get(Math.min(i, rc - 1)).getId()
+                    : g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
+        }
+        for (int i = 0; i < rc; i++) {
+            View c = recentCards.get(i);
+            c.setNextFocusUpId(d > 0 ? dockCards.get(Math.min(i, d - 1)).getId() : topId);
             c.setNextFocusDownId(g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
+            c.setNextFocusLeftId(i == 0 ? c.getId() : recentCards.get(i - 1).getId());
+            c.setNextFocusRightId(i == rc - 1 ? c.getId() : recentCards.get(i + 1).getId());
         }
         int lastRow = (g - 1) / cols;
         for (int j = 0; j < g; j++) {
             View c = gridCards.get(j);
             int r = j / cols, col = j % cols;
-            c.setNextFocusUpId(r == 0
-                    ? (d > 0 ? dockCards.get(Math.min(col, d - 1)).getId() : topId)
-                    : gridCards.get(j - cols).getId());
+            c.setNextFocusUpId(r != 0 ? gridCards.get(j - cols).getId()
+                    : rc > 0 ? recentCards.get(Math.min(col, rc - 1)).getId()
+                    : d > 0 ? dockCards.get(Math.min(col, d - 1)).getId() : topId);
             c.setNextFocusDownId(j + cols < g ? gridCards.get(j + cols).getId()
                     : r < lastRow ? gridCards.get(g - 1).getId() : c.getId());
             c.setNextFocusLeftId(col == 0 ? c.getId() : gridCards.get(j - 1).getId());
@@ -679,14 +760,20 @@ public class MainActivity extends Activity {
     }
 
     private void scrollToRow(View tileBox) {
-        View row = (View) tileBox.getParent();
-        int y = grid.getTop() + row.getTop();
+        int y = 0;
+        for (View v = tileBox; v != null && v != content; v = (View) v.getParent()) y += v.getTop();
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        // First grid row: slide the dock band up to the top edge; later rows centre on screen.
-        View band = (View) dockRow.getParent();
-        int target = grid.indexOfChild(row) == 0
-                ? hero.getTop() + band.getTop() + dockRow.getTop() - dp(22)
-                : y - (int) (screenH * 0.42f);
+        View rowParent = (View) tileBox.getParent();
+        // First grid row keeps the original feel: slide the dock band up to the top edge.
+        boolean firstGridRow = rowParent != null && rowParent.getParent() == grid
+                && grid.indexOfChild(rowParent) == 0;
+        int target;
+        if (firstGridRow) {
+            View band = (View) dockRow.getParent();
+            target = hero.getTop() + band.getTop() + dockRow.getTop() - dp(22);
+        } else {
+            target = y - (int) (screenH * 0.42f);
+        }
         int max = Math.max(0, content.getHeight() - scroll.getHeight());
         scroll.smoothScrollTo(0, Math.max(0, Math.min(target, max)));
     }

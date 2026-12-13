@@ -71,6 +71,12 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
   access, which the install script grants over ADB
   (`cmd notification allow_listener com.mihir.tvhome/.MediaListenerService`); without it the card
   simply stays hidden.
+- A **recently used** row between the dock and the app list, newest first, filled from
+  `UsageStatsManager` (usage access is granted by the install script with
+  `appops set com.mihir.tvhome GET_USAGE_STATS allow`). This is app-level, not per-title: Watch Next
+  (`TvContract.WatchNextPrograms`) would give posters and resume points, but the provider is empty on
+  the TVs tested so far, so there is nothing to read. The row hides itself when usage access is
+  missing or nothing qualifies.
 - 12 nature photos crossfade every 10 minutes, with a scrim so text stays readable. Swap them in
   `launcher/assets/wallpapers/` (1920×1080 JPEGs, credits in `launcher/WALLPAPER-CREDITS.md`).
 - Deterministic D-pad focus, remembers the last tile, picks up newly installed apps on return.
