@@ -48,6 +48,7 @@ import android.view.ViewOutlineProvider;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
@@ -111,7 +112,8 @@ public class MainActivity extends Activity {
     private FrameLayout hero;
     private LinearLayout grid;
     private LinearLayout recentRow;
-    private LinearLayout progressRow;
+    private HorizontalScrollView progressScroll;
+    private LinearLayout progressList;
     private TextView recentLabel, progressLabel;
     private View glow;
     private ImageView wallBack, wallFront;
@@ -122,10 +124,13 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable rotateWallpaper = this::nextWallpaper;
     static final long WALLPAPER_INTERVAL_MS = 10 * 60 * 1000;
+    /** How many in-progress titles the "continue watching" row keeps around. */
+    static final int WATCH_MAX = 15;
     private TextView greeting, clock, ampm, date, title, wifiPill, appsLabel;
     private int glowColor = 0xFF3A3A3A;
     private ValueAnimator glowAnim;
     private int lastFocusedId = View.NO_ID;
+    private int lastDockFocusId = View.NO_ID;
     private boolean entrancePending = true;
     private int packageSeq;
     private int buildGeneration;
@@ -410,12 +415,20 @@ public class MainActivity extends Activity {
         progressLabel.setVisibility(View.GONE);
         content.addView(progressLabel, llp(-2, -2, dp(68), dp(4), 0, dp(14)));
 
-        progressRow = new LinearLayout(this);
-        progressRow.setOrientation(LinearLayout.HORIZONTAL);
-        progressRow.setClipChildren(false);
-        progressRow.setClipToPadding(false);
-        progressRow.setVisibility(View.GONE);
-        content.addView(progressRow, llp(-1, -2, dp(68), 0, dp(68), dp(30)));
+        progressScroll = new HorizontalScrollView(this);
+        progressScroll.setHorizontalScrollBarEnabled(false);
+        progressScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        progressScroll.setClipChildren(false);
+        progressScroll.setClipToPadding(false);
+        progressScroll.setPadding(0, dp(10), 0, dp(6));
+        progressScroll.setVisibility(View.GONE);
+        progressList = new LinearLayout(this);
+        progressList.setOrientation(LinearLayout.HORIZONTAL);
+        progressList.setClipChildren(false);
+        progressList.setClipToPadding(false);
+        progressList.setPadding(0, 0, dp(24), 0);
+        progressScroll.addView(progressList, new FrameLayout.LayoutParams(-2, -2));
+        content.addView(progressScroll, llp(-1, -2, dp(68), 0, dp(48), dp(30)));
 
         // Recently used apps: below in-progress, above the full app list.
         recentLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
@@ -614,7 +627,7 @@ public class MainActivity extends Activity {
         }
         List<WatchItem> out = new ArrayList<>(best.values());
         Collections.sort(out, (x, y) -> Long.compare(y.engagedAt, x.engagedAt));
-        while (out.size() > cols) out.remove(out.size() - 1);
+        while (out.size() > WATCH_MAX) out.remove(out.size() - 1);
         return out;
     }
 
@@ -653,7 +666,7 @@ public class MainActivity extends Activity {
                 }
                 out.addAll(seen.values());
                 Collections.sort(out, (x, y) -> Long.compare(y.engagedAt, x.engagedAt));
-                while (out.size() > cols) out.remove(out.size() - 1);
+                while (out.size() > WATCH_MAX) out.remove(out.size() - 1);
             } catch (RuntimeException ignored) {
                 out.clear();
             } finally {
@@ -785,27 +798,21 @@ public class MainActivity extends Activity {
         recentLabel.setVisibility(recent.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    /** UI thread: rebuild the "CONTINUAR ASSISTINDO" row. */
+    /** UI thread: rebuild the horizontally scrolled "CONTINUAR ASSISTINDO" row. */
     private void applyWatch(List<WatchItem> watch) {
-        progressRow.removeAllViews();
+        progressList.removeAllViews();
         progressCards.clear();
-        if (!watch.isEmpty()) {
-            for (int i = 0; i < watch.size(); i++) {
-                WatchItem w = watch.get(i);
-                float frac = w.durationMs > 0 ? (float) w.positionMs / w.durationMs : -1f;
-                View tile = watchTile(w, frac);
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
-                p.setMargins(i == 0 ? 0 : dp(10), 0, i == watch.size() - 1 ? 0 : dp(10), 0);
-                progressRow.addView(tile, p);
-            }
-            for (int i = watch.size(); i < cols; i++) {
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 1, 1f);
-                p.setMargins(dp(10), 0, i == cols - 1 ? 0 : dp(10), 0);
-                progressRow.addView(new View(this), p);
-            }
+        for (int i = 0; i < watch.size(); i++) {
+            WatchItem w = watch.get(i);
+            float frac = w.durationMs > 0 ? (float) w.positionMs / w.durationMs : -1f;
+            View tile = watchTile(w, frac);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(170), -2);
+            p.setMargins(i == 0 ? 0 : dp(10), 0, 0, 0);
+            progressList.addView(tile, p);
         }
-        progressRow.setVisibility(watch.isEmpty() ? View.GONE : View.VISIBLE);
-        progressLabel.setVisibility(watch.isEmpty() ? View.GONE : View.VISIBLE);
+        boolean has = !watch.isEmpty();
+        progressScroll.setVisibility(has ? View.VISIBLE : View.GONE);
+        progressLabel.setVisibility(has ? View.VISIBLE : View.GONE);
     }
 
     /**
@@ -897,6 +904,9 @@ public class MainActivity extends Activity {
             if (!has) return;
             lastFocusedId = v.getId();
             if (inDock) {
+                // Remember where we came from so Down from the now-playing card returns here.
+                lastDockFocusId = v.getId();
+                if (nowPlayingRow != null) nowPlayingRow.setNextFocusDownId(v.getId());
                 title.setText(app.label);
                 title.animate().alpha(1f).setDuration(200).start();
                 animateGlow(app.color);
@@ -1062,8 +1072,10 @@ public class MainActivity extends Activity {
                     : g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
         }
         if (np) {
+            View down = lastDockFocusId != View.NO_ID ? findViewById(lastDockFocusId) : null;
+            if (down == null && d > 0) down = dockCards.get(d - 1);
             nowPlayingRow.setNextFocusUpId(topId);
-            nowPlayingRow.setNextFocusDownId(d > 0 ? dockCards.get(d - 1).getId() : topId);
+            nowPlayingRow.setNextFocusDownId(down != null ? down.getId() : topId);
             nowPlayingRow.setNextFocusLeftId(nowPlayingRow.getId());
             nowPlayingRow.setNextFocusRightId(nowPlayingRow.getId());
         }
@@ -1103,6 +1115,7 @@ public class MainActivity extends Activity {
         for (View v = tileBox; v != null && v != content; v = (View) v.getParent()) y += v.getTop();
         int screenH = getResources().getDisplayMetrics().heightPixels;
         View rowParent = (View) tileBox.getParent();
+        boolean sectionRow = rowParent == recentRow || rowParent == progressList;
         // First grid row keeps the original feel: slide the dock band up to the top edge.
         boolean firstGridRow = rowParent != null && rowParent.getParent() == grid
                 && grid.indexOfChild(rowParent) == 0;
@@ -1110,6 +1123,9 @@ public class MainActivity extends Activity {
         if (firstGridRow) {
             View band = (View) dockRow.getParent();
             target = hero.getTop() + band.getTop() + dockRow.getTop() - dp(22);
+        } else if (sectionRow) {
+            // Pin the focused section by its heading so the label is never half-cut at the top.
+            target = y - dp(50);
         } else {
             target = y - (int) (screenH * 0.42f);
         }
@@ -1195,29 +1211,88 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- now playing
 
-    /** Read the active media session and render it; hides the card when there is nothing to show. */
+    /** Read the active media session and render it; falls back to the newest history entry. */
     private void refreshNowPlaying() {
+        List<MediaController> sessions = null;
         MediaSessionManager msm = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
-        if (msm == null) { hideNowPlaying(); return; }
-        List<MediaController> sessions;
+        if (msm != null) {
+            try {
+                sessions = msm.getActiveSessions(new ComponentName(this, MediaListenerService.class));
+            } catch (SecurityException e) {
+                // Notification-listener access not granted yet: fall through to the history.
+            }
+        }
+        MediaController playing = null, paused = null;
+        if (sessions != null) {
+            for (MediaController c : sessions) {
+                PlaybackState ps = c.getPlaybackState();
+                if (ps == null) continue;
+                int st = ps.getState();
+                if (st == PlaybackState.STATE_PLAYING) { playing = c; break; }
+                if (paused == null && (st == PlaybackState.STATE_PAUSED
+                        || st == PlaybackState.STATE_BUFFERING)) paused = c;
+            }
+        }
+        if (playing != null) { bindNowPlaying(playing); return; }
+
+        WatchItem last = newestHistory();
+        long ageMs = last == null ? Long.MAX_VALUE : System.currentTimeMillis() - last.engagedAt;
+        // Right after leaving an app its session is already gone; keep showing what it was.
+        if (last != null && ageMs <= 30L * 60 * 1000) { stopNowPlaying(); renderHistory(last); return; }
+        if (paused != null) { bindNowPlaying(paused); return; }
+        if (last != null && ageMs <= 24L * 3600 * 1000) { stopNowPlaying(); renderHistory(last); return; }
+        hideNowPlaying();
+    }
+
+    /** Newest entry of the session history the listener recorded, or null. */
+    private WatchItem newestHistory() {
         try {
-            sessions = msm.getActiveSessions(new ComponentName(this, MediaListenerService.class));
-        } catch (SecurityException e) {
-            // Notification-listener access not granted yet: nothing to show, not an error.
-            hideNowPlaying();
-            return;
+            SharedPreferences sp = getSharedPreferences(MediaListenerService.PREFS, MODE_PRIVATE);
+            JSONArray arr = new JSONArray(sp.getString(MediaListenerService.KEY, "[]"));
+            if (arr.length() == 0) return null;
+            JSONObject o = arr.getJSONObject(0);
+            WatchItem w = new WatchItem();
+            w.pkg = o.optString("pkg");
+            w.title = o.optString("title");
+            w.sub = o.optString("sub");
+            w.artFile = o.optString("art");
+            w.positionMs = o.optLong("pos");
+            w.durationMs = o.optLong("dur");
+            w.engagedAt = o.optLong("ts");
+            return w.pkg.isEmpty() || w.title.isEmpty() ? null : w;
+        } catch (Exception e) {
+            return null;
         }
-        MediaController best = null;
-        for (MediaController c : sessions) {
-            PlaybackState ps = c.getPlaybackState();
-            if (ps == null) continue;
-            int st = ps.getState();
-            if (st == PlaybackState.STATE_PLAYING) { best = c; break; }
-            if (best == null && (st == PlaybackState.STATE_PAUSED
-                    || st == PlaybackState.STATE_BUFFERING)) best = c;
+    }
+
+    /** Render a history entry as if it were playing: same card, frozen progress, click opens the app. */
+    private void renderHistory(WatchItem w) {
+        npPackage = w.pkg;
+        npTitle.setText(w.title);
+        npArtist.setText(w.sub == null ? "" : w.sub);
+        Bitmap bm = null;
+        if (w.artFile != null && !w.artFile.isEmpty()) {
+            try {
+                bm = BitmapFactory.decodeFile(new java.io.File(getFilesDir(), w.artFile).getAbsolutePath());
+            } catch (RuntimeException ignored) { }
         }
-        if (best == null) { hideNowPlaying(); return; }
-        bindNowPlaying(best);
+        if (bm != null) {
+            npArt.setImageBitmap(bm);
+        } else {
+            try { npArt.setImageDrawable(getPackageManager().getApplicationIcon(w.pkg)); }
+            catch (PackageManager.NameNotFoundException e) { npArt.setImageDrawable(null); }
+        }
+        boolean focused = nowPlayingRow.hasFocus();
+        npBg.setColors(new int[]{withAlpha(artTint(bm), 0.92f), 0xF2000000});
+        npBg.setStroke(dp(focused ? 2 : 1), focused ? 0xFFFFFFFF : 0x26FFFFFF);
+        nowPlayingRow.setBackground(npBg);
+        npPosition = w.positionMs;
+        npDuration = w.durationMs;
+        npSpeed = 0f;
+        npUpdatedAt = 0;
+        tickNowPlaying();
+        nowPlayingRow.setVisibility(View.VISIBLE);
+        wireFocus();
     }
 
     private void bindNowPlaying(MediaController c) {

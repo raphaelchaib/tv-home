@@ -34,7 +34,7 @@ public class MediaListenerService extends NotificationListenerService {
 
     static final String PREFS = "np_history";
     static final String KEY = "items";
-    private static final int MAX_ITEMS = 8;
+    private static final int MAX_ITEMS = 20;
     private static final long SAMPLE_MS = 15000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -161,12 +161,15 @@ public class MediaListenerService extends NotificationListenerService {
         try {
             JSONArray old = new JSONArray(sp.getString(KEY, "[]"));
             String prevSub = null, prevArt = null;
+            long prevTs = 0, prevPos = -1;
             JSONArray rest = new JSONArray();
             for (int i = 0; i < old.length(); i++) {
                 JSONObject o = old.getJSONObject(i);
                 if (pkg.equals(o.optString("pkg")) && title.equals(o.optString("title"))) {
                     prevSub = o.optString("sub");
                     prevArt = o.optString("art");
+                    prevTs = o.optLong("ts");
+                    prevPos = o.optLong("pos");
                 } else if (rest.length() < MAX_ITEMS - 1) {
                     rest.put(o);
                 }
@@ -183,7 +186,11 @@ public class MediaListenerService extends NotificationListenerService {
             item.put("pos", pos);
             item.put("dur", duration);
             item.put("art", art == null ? "" : art);
-            item.put("ts", System.currentTimeMillis());
+            // Only a real advance makes the entry "recent"; a paused app sampled every 15s would
+            // otherwise keep bumping itself above whatever the user just watched.
+            long ts = pos > prevPos + 1000 ? System.currentTimeMillis()
+                    : (prevTs > 0 ? prevTs : System.currentTimeMillis());
+            item.put("ts", ts);
             next.put(item);
             for (int i = 0; i < rest.length(); i++) next.put(rest.getJSONObject(i));
             sp.edit().putString(KEY, next.toString()).apply();
