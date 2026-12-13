@@ -51,11 +51,11 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 
 | Path | What it is |
 |---|---|
-| [docs/REPLICATE.md](docs/REPLICATE.md) | Step-by-step playbook to set up another Android TV the same way, plus 20 traps that cost us time |
-| [docs/MCP.md](docs/MCP.md) | AI control: pairing, bearer token, the seven tools and the security model |
+| [docs/REPLICATE.md](docs/REPLICATE.md) | Step-by-step playbook to set up another Android TV the same way, plus 26 traps that cost us time |
+| [docs/MCP.md](docs/MCP.md) | AI control: pairing, bearer token, the twelve tools, screen control and the security model |
 | [docs/PHILIPS-KTC-2K-22GV1.md](docs/PHILIPS-KTC-2K-22GV1.md) | Device record from the Philips/KTC install: profile, config, permissions, 13 packages disabled, measurements, remote-control diagnosis |
 | [PROMPT.md](PROMPT.md) | The prompt for Claude Code / any coding agent |
-| [launcher/](launcher/) | The home screen. 4.7 MB including the wallpapers; plain Android, no background services. The only network use is fetching the cover art URL that the media session declares (Spotify points at a much larger image than the inline bitmap) — it is cached and skipped when offline |
+| [launcher/](launcher/) | The home screen. 4.7 MB including the wallpapers; plain Android, no libraries. Network use is limited to the weather, the optional photo of the day, the cover art URL the media session declares (cached, skipped offline) and the optional Ask AI endpoint. Two opt-in services: a foreground MCP server and an accessibility service for screen control |
 | [launcher/res/values/config.xml](launcher/res/values/config.xml) | Dock apps, hidden apps, Live TV app, grid columns |
 | [tools/tv.py](tools/tv.py) | Pure-Python ADB client: shell, batch, screenshots, chunked APK push |
 | [tools/find-tv.sh](tools/find-tv.sh) | Finds Android TVs on your Wi-Fi |
@@ -65,19 +65,34 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 
 ## The launcher
 
-- Clock, greeting and date top-left. Frosted pills top-right for **voice** (opens the Assistant),
-  **Inputs** (HDMI/AV/Live TV dropdown; the remote's Menu key opens it too, and so does Guide), **Wi-Fi**
-  (shows the network name) and **Settings**.
+- Clock, greeting and date top-left. Frosted pills top-right for **✦ IA** (ask a question out loud,
+  see below), **voice** (opens the Assistant), **Inputs** (HDMI/AV/Live TV dropdown; the remote's Menu
+  key opens it too, and so does Guide), **Wi-Fi** (shows the network name) and **Settings**.
 - A dock of your favourite apps (up to 8; tiles cap at 150dp so four apps do not stretch into a tall
   row). Left-aligned with the title, no background band. The focused app's name appears above it over
   a glow coloured from its banner. Press Down for every other app in a grid.
-- **Hold OK on any tile** for Actions: pin/unpin from the dock, app info, open. The dock is stored on
-  the device, so it no longer needs a rebuild to change; apps that are also in `config.xml` keep
-  their configured position.
-- **Weather** under the date (Open-Meteo, no API key; city in `config.xml`) and, optionally, **Bing's
-  photo of the day** as the wallpaper (`bing_wallpaper`).
-- **AI control (MCP)**: long-press Settings to expose a LAN-only MCP server on `:8765`, so any AI
-  client can read the TV state and drive it. Pairing code on screen, bearer token, seven tools — see
+- **Hold OK on any tile** for Actions: pin/unpin from the dock, **move left/right** when it is pinned
+  (the edges are shown dimmed), app info, open. The dock is stored on the device, so it no longer
+  needs a rebuild to change; apps that are also in `config.xml` keep their configured position, and
+  focus follows the tile you moved.
+- **Weather** under the date (Open-Meteo, no API key; city in `config.xml`), shown from the last
+  known reading on the first frame and refreshed every 30 minutes, so it never blinks out on a cold
+  start. Optionally, **Bing's photo of the day** as the wallpaper (`bing_wallpaper`).
+- **Ask AI (✦)**: hold nothing, just press it, speak the question (pt-BR) and the answer appears on
+  screen and is read aloud; if the microphone is not available it asks you to type instead. It talks
+  to any OpenAI-compatible endpoint configured in
+  `/sdcard/Android/data/com.mihir.tvhome/files/ai.json` — the key never enters the repository or the
+  APK. Without that file the pill explains how to create it.
+- **Screensaver**: after 10 idle minutes (`screensaver_minutes`) the photo dims and a large clock
+  appears; any key wakes it, and the press that wakes it does not also open an app. The clock nudges
+  a few pixels every minute so a static panel does not burn in.
+- **Remote remapper**: `key_map` in `config.xml` (`KEYCODE_TV=inputs` is already there) accepts
+  `app:<package>`, `inputs`, `assist` and `home`.
+- **Own wallpapers**: images in `Pictures/tvhome` (MediaStore, `READ_MEDIA_IMAGES`) win over Bing and
+  the bundled rotation.
+- **AI control (MCP)**: long-press Settings to expose a LAN-only MCP server on `:8765` in a foreground
+  service, so any AI client can read the TV state and drive it — including screen reading and clicking
+  through an opt-in accessibility service. Pairing code on screen, bearer token, twelve tools — see
   [docs/MCP.md](docs/MCP.md).
 - A **now playing** card under the top-right pills (not above the dock): album art, title, artist, a
   progress line, and **previous / play-pause / next** buttons. It hides itself when nothing has
@@ -115,8 +130,7 @@ Change the dock: edit `config.xml`, then run `launcher/build-and-install.sh`.
   (`com.google.android.tungsten.setupwraith`) has a higher HOME priority than any third-party
   launcher. The install script disables it; `restore.sh` re-enables it.
 - **Home opened the launcher behind the current app**, because of a stale home task from switching
-  launchers. Force-stopping the launcher and `com.android.tv.settings` and pressing Home fixes it.
-  The install script does this.
+  launchers. Force-stopping the launcher and pressing Home fixes it.
 - **Chained `pm` commands** (`pm disable a; pm disable b`) can silently stop after the first. The
   scripts run one per shell call.
 - **`adb shell` inside a `while read` loop swallows the loop's stdin**, so only the first package in

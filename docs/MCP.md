@@ -7,6 +7,10 @@ client (Claude, ChatGPT, a local agent) can read the TV state and drive it.
 6-digit pairing code (valid for 5 minutes). The pill shows a dot (`Settings ●`) while the server is
 running. Long-press again to turn it off.
 
+The server runs in a **foreground service** (`McpService`), so it keeps working while another app is
+in front — which is when screen control matters. The service is `START_STICKY`, keeps the token
+across restarts, and reuses the one stored on the device; only the pairing code is regenerated.
+
 ## Pairing
 
 ```bash
@@ -38,6 +42,7 @@ a new one.
 | `click_text` | `text` | click the clickable element whose text contains the query |
 | `global_action` | `action`: `back｜home｜recents｜notifications` | system navigation |
 | `type_text` | `text` | fill the focused input field |
+| `open_uri` | `uri` | open a title by link (`https`, `spotify:`, app links). `file:`, `content:`, `intent:`, `javascript:`, `data:` and `market:` are refused |
 
 ## Screen control (opt-in accessibility)
 
@@ -55,6 +60,31 @@ adb shell settings put secure accessibility_enabled 1
 The service never collects anything by itself: it only serialises the visible node tree when a tool
 asks, and `read_screen` is capped at 80 nodes. Turn it off in Settings to revoke it.
 
+Two behaviours worth knowing on this vendor image:
+
+- **A force-stop of the app clears the grant** (`enabled_accessibility_services` becomes `null`) and
+  silently kills the screen tools. The launcher therefore re-adds *its own* component a few seconds
+  after it starts, once the owner has enabled it at least once. That needs
+  `WRITE_SECURE_SETTINGS`, which the install script grants (`pm grant`); without the grant the
+  restore is a no-op and nothing else changes.
+- After a reboot the grant survives; after an app update it may not, so keep
+  `ENABLE_ACCESSIBILITY=1` in the install script when you rebuild.
+
+## Playing a title (`play_title`)
+
+There is no universal search API on Android TV, so the agent resolves the title itself and then
+navigates with the screen tools:
+
+1. `list_apps` → pick the service (Netflix, Prime, YouTube, Spotify…).
+2. `launch_app` with its package, or `open_uri` straight at the title:
+   `https://www.netflix.com/watch/<id>`, `https://www.primevideo.com/detail/<id>`,
+   `spotify:track:<id>`, `vnd.youtube:<id>`.
+3. `read_screen` to see the result, `click_text` on the poster/play label if the app landed on a
+   detail page, then `media {action:"play"}` if needed.
+
+`open_uri` only forwards the URI to the app that owns it — it cannot build an intent, read a file or
+launch a component, which is why it is safe to expose.
+
 Example:
 
 ```bash
@@ -70,10 +100,13 @@ curl -s -X POST http://<tv-ip>:8765/mcp \
 - Bearer token, never logged. The pairing code is short-lived and shown only on the TV screen.
 - **LAN only** — no relay, no cloud. Do not expose the port to the internet.
 - Tools are limited to what the launcher itself can do. No shell, no file access, no arbitrary
-  intent: `set_input` only opens a passthrough input the TV already reports.
+  intent: `set_input` only opens a passthrough input the TV already reports and `open_uri` refuses
+  the schemes that can read local data or build an intent.
+- Screen control is a second, separate opt-in (accessibility). Without it, `read_screen` returns
+  `[]` and `click_text`/`type_text` say `error: not found` / `error: no focused field`.
 
 ## Extending
 
-Add the descriptor in `McpServer.tools()` and the implementation in `MainActivity` (the
-`McpServer.Host` anonymous class), keeping the same rule: only actions the launcher can perform
-itself.
+Add the descriptor in `McpServer.tools()`, the dispatch in `McpServer.call()` and the
+implementation in `TvHost` (the `McpServer.Host` implementation), keeping the same rule: only
+actions the launcher can perform itself.

@@ -34,6 +34,7 @@ CMDS=(
   "pm grant com.mihir.tvhome android.permission.ACCESS_FINE_LOCATION"
   "appops set com.mihir.tvhome GET_USAGE_STATS allow"
   "pm grant com.mihir.tvhome android.permission.READ_TV_LISTINGS"
+  "pm grant com.mihir.tvhome android.permission.RECORD_AUDIO"
   # Only so the launcher can put its own accessibility service back after a force-stop.
   "pm grant com.mihir.tvhome android.permission.WRITE_SECURE_SETTINGS"
   "cmd notification allow_listener com.mihir.tvhome/.MediaListenerService"
@@ -41,7 +42,6 @@ CMDS=(
   "pm disable-user --user 0 $STOCK_LAUNCHER"
   "pm disable-user --user 0 com.google.android.tungsten.setupwraith"
   "cmd package set-home-activity --user 0 com.mihir.tvhome/.MainActivity"
-  "am force-stop com.android.tv.settings"
   "input keyevent KEYCODE_HOME"
 )
 

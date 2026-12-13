@@ -132,6 +132,17 @@ public class MainActivity extends Activity {
             };
     private final List<View> dockCards = new ArrayList<>();
     private String pendingFocusPkg;
+    // Ask AI
+    private android.speech.SpeechRecognizer recognizer;
+    private android.speech.tts.TextToSpeech tts;
+    private String pendingSpeech;
+    private android.app.AlertDialog askDialog;
+    // Screensaver
+    private View screenSaver;
+    private TextView saverClock, saverDate;
+    private ImageView saverPhoto;
+    private int saverMinutes;
+    private long lastInteraction;
     private int npRetries;
     private final List<View> gridCards = new ArrayList<>();
     private final List<View> recentCards = new ArrayList<>();
@@ -157,7 +168,7 @@ public class MainActivity extends Activity {
     static final long WALLPAPER_INTERVAL_MS = 10 * 60 * 1000;
     /** How many in-progress titles the "continue watching" row keeps around. */
     static final int WATCH_MAX = 15;
-    private TextView greeting, clock, ampm, date, title, wifiPill, appsLabel, weatherView, settingsPill;
+    private TextView greeting, clock, ampm, date, title, wifiPill, appsLabel, weatherView, settingsPill, inputsPill;
     private String weatherCity, weatherText;
     private long weatherFetchedWall;   // wall clock: the cache must survive a reboot
     private boolean bingEnabled;
@@ -274,6 +285,7 @@ public class MainActivity extends Activity {
         weatherCity = getString(R.string.weather_city).trim();
         bingEnabled = getResources().getBoolean(R.bool.bing_wallpaper);
         photosFolder = getString(R.string.photos_folder).trim();
+        saverMinutes = getResources().getInteger(R.integer.screensaver_minutes);
         for (String m : getResources().getStringArray(R.array.key_map)) {
             int eq = m.indexOf('=');
             if (eq <= 0) continue;
@@ -344,6 +356,9 @@ public class MainActivity extends Activity {
         applyWeatherCache();
         handler.removeCallbacks(weatherLoad);
         handler.postDelayed(weatherLoad, 2500);
+        lastInteraction = SystemClock.elapsedRealtime();
+        handler.removeCallbacks(idleCheck);
+        handler.postDelayed(idleCheck, 30000);
     }
 
     @Override
@@ -351,6 +366,8 @@ public class MainActivity extends Activity {
         super.onPause();
         handler.removeCallbacks(rotateWallpaper);
         handler.removeCallbacks(weatherLoad);   // no network while another app is in front
+        handler.removeCallbacks(idleCheck);
+        hideScreensaver();
         unregisterReceiver(tick);
         if (inputsPopup != null) inputsPopup.dismiss();
         stopNowPlaying();
@@ -362,6 +379,8 @@ public class MainActivity extends Activity {
         stopNowPlaying();
         // McpService is deliberately left running: that is what makes screen control work.
         handler.removeCallbacks(coverSync);
+        stopVoice();
+        if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
         io.shutdownNow();
         artPool.shutdownNow();
         super.onDestroy();
@@ -599,6 +618,7 @@ public class MainActivity extends Activity {
         grid.setClipChildren(false);
         grid.setClipToPadding(false);
         content.addView(grid, llp(-1, -2, dp(68), 0, dp(68), dp(160)));
+        root.addView(buildScreensaver(), new FrameLayout.LayoutParams(-1, -1));
         return root;
     }
 
@@ -643,16 +663,19 @@ public class MainActivity extends Activity {
         LinearLayout right = new LinearLayout(this);
         right.setGravity(Gravity.CENTER_VERTICAL);
         right.setClipChildren(false);
+        TextView ask = pill("IA", "✦");
+        ask.setOnClickListener(v -> askAi());
         TextView voice = pill("", "🎤");
         voice.setOnClickListener(v -> launchVoice());
         TextView inputs = pill("Inputs", "⇥");
         inputs.setOnClickListener(v -> showInputs(v));
+        inputsPill = inputs;
         wifiPill = pill("Wi-Fi", "◉");
         wifiPill.setOnClickListener(v -> launch(new Intent(Settings.ACTION_WIFI_SETTINGS)));
         settingsPill = pill("Settings", "⚙");
         settingsPill.setOnClickListener(v -> launch(new Intent(Settings.ACTION_SETTINGS)));
         settingsPill.setOnLongClickListener(v -> { toggleMcp(); return true; });
-        for (TextView p : new TextView[]{voice, inputs, wifiPill, settingsPill}) {
+        for (TextView p : new TextView[]{ask, voice, inputs, wifiPill, settingsPill}) {
             right.addView(p, llp(-2, dp(30), dp(10), 0, 0, 0));
             pills.add(p);
         }
@@ -2334,6 +2357,240 @@ public class MainActivity extends Activity {
     }
 
     /** Opens the Google Assistant voice overlay. */
+    // ---------------------------------------------------------------- ask AI
+
+    /** ✦ pill: voice question, then an OpenAI-compatible endpoint. Text input as a fallback. */
+    private void askAi() {
+        AiClient.Config cfg = AiClient.load(this);
+        if (!cfg.usable()) { showAiSetup(); return; }
+        if (android.speech.SpeechRecognizer.isRecognitionAvailable(this)) startVoiceQuestion(cfg);
+        else showTextQuestion(cfg, null);
+    }
+
+    private void showAiSetup() {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Pergunte à IA")
+                .setMessage("Falta configurar. Crie este arquivo na TV:\n\n"
+                        + "/sdcard/Android/data/com.mihir.tvhome/files/ai.json\n\n"
+                        + "{\"endpoint\":\"https://api.deepseek.com/v1/chat/completions\",\n"
+                        + " \"model\":\"deepseek-chat\",\n \"key\":\"sk-...\"}\n\n"
+                        + "E envie com: adb push ai.json /sdcard/Android/data/com.mihir.tvhome/files/\n\n"
+                        + "Serve qualquer provedor compatível com OpenAI. A chave fica só na TV, "
+                        + "nunca no repositório.")
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    private void startVoiceQuestion(AiClient.Config cfg) {
+        stopVoice();
+        askDialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Ouvindo…")
+                .setMessage("Fale a sua pergunta. (pt-BR)")
+                .setNegativeButton("Cancelar", (d, w) -> stopVoice())
+                .create();
+        askDialog.setOnDismissListener(d -> stopVoice());
+        askDialog.show();
+
+        recognizer = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+        recognizer.setRecognitionListener(new android.speech.RecognitionListener() {
+            @Override public void onReadyForSpeech(android.os.Bundle p) { }
+            @Override public void onBeginningOfSpeech() { }
+            @Override public void onRmsChanged(float rms) { }
+            @Override public void onBufferReceived(byte[] buf) { }
+            @Override public void onEndOfSpeech() { }
+            @Override public void onEvent(int type, android.os.Bundle p) { }
+            @Override public void onPartialResults(android.os.Bundle p) { }
+            @Override public void onError(int error) {
+                dismissAsk();
+                showTextQuestion(cfg, "Não consegui ouvir (erro " + error + "). Digite a pergunta:");
+            }
+            @Override public void onResults(android.os.Bundle results) {
+                java.util.ArrayList<String> list = results == null ? null
+                        : results.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                dismissAsk();
+                if (list == null || list.isEmpty() || list.get(0).trim().isEmpty()) {
+                    showTextQuestion(cfg, "Não entendi. Digite a pergunta:");
+                } else {
+                    runQuestion(cfg, list.get(0).trim());
+                }
+            }
+        });
+        Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+                .putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        recognizer.startListening(i);
+    }
+
+    private void dismissAsk() {
+        if (askDialog != null) { askDialog.dismiss(); askDialog = null; }
+    }
+
+    private void stopVoice() {
+        if (recognizer != null) {
+            try { recognizer.cancel(); recognizer.destroy(); } catch (RuntimeException ignored) { }
+            recognizer = null;
+        }
+    }
+
+    private void showTextQuestion(AiClient.Config cfg, String hint) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setHint(hint == null ? "Sua pergunta" : hint);
+        input.setTextColor(0xFFFFFFFF);
+        input.setHintTextColor(0x8AFFFFFF);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Pergunte à IA")
+                .setView(input)
+                .setPositiveButton("Perguntar", (d, w) -> {
+                    String q = input.getText().toString().trim();
+                    if (!q.isEmpty()) runQuestion(cfg, q);
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void runQuestion(AiClient.Config cfg, String question) {
+        android.app.AlertDialog thinking = new android.app.AlertDialog.Builder(this)
+                .setTitle("IA")
+                .setMessage("Pensando…")
+                .setCancelable(true)
+                .create();
+        thinking.show();
+        io.execute(() -> {
+            final String answer = AiClient.ask(cfg, question);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                thinking.dismiss();
+                showAnswer(question, answer);
+            });
+        });
+    }
+
+    private void showAnswer(String question, String answer) {
+        boolean error = answer.startsWith("error:");
+        String body = error ? answer.substring(6).trim() : answer;
+        TextView tv = text(error ? 14 : 17, "sans-serif", error ? 0xFFFF8A80 : 0xFFFFFFFF);
+        tv.setText(body);
+        tv.setLineSpacing(dp(5), 1f);
+        tv.setPadding(dp(24), dp(6), dp(24), dp(6));
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(tv);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(error ? "Não deu para perguntar" : (question.length() > 70
+                        ? question.substring(0, 70) + "…" : question))
+                .setView(sv)
+                .setPositiveButton("Fechar", null)
+                .show();
+        if (!error) speak(answer);
+    }
+
+    /** Reads the answer aloud; the engine is built on first use and never blocks the dialog. */
+    private void speak(String answer) {
+        if (tts == null) {
+            pendingSpeech = answer;
+            tts = new android.speech.tts.TextToSpeech(this, status -> {
+                if (status != android.speech.tts.TextToSpeech.SUCCESS || tts == null) return;
+                tts.setLanguage(new Locale("pt", "BR"));
+                if (pendingSpeech != null) {
+                    tts.speak(pendingSpeech, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "ai");
+                    pendingSpeech = null;
+                }
+            });
+            return;
+        }
+        tts.speak(answer, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "ai");
+    }
+
+    // ---------------------------------------------------------------- screensaver
+
+    /** Full-screen clock over the current photo; any key wakes it up. */
+    private View buildScreensaver() {
+        FrameLayout box = new FrameLayout(this);
+        box.setBackgroundColor(Color.BLACK);
+        box.setVisibility(View.GONE);
+        box.setClickable(true);
+        box.setFocusable(true);
+
+        saverPhoto = new ImageView(this);
+        saverPhoto.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        saverPhoto.setAlpha(0.5f);
+        box.addView(saverPhoto, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER);
+        saverClock = text(64, "sans-serif-light", 0xF2FFFFFF);
+        saverClock.setGravity(Gravity.CENTER);
+        saverClock.setShadowLayer(dp(18), 0, dp(2), 0xB3000000);
+        col.addView(saverClock);
+        saverDate = text(13, "sans-serif-medium", 0xB3FFFFFF);
+        saverDate.setGravity(Gravity.CENTER);
+        saverDate.setLetterSpacing(0.18f);
+        LinearLayout.LayoutParams dp2 = llp(-2, -2, 0, dp(10), 0, 0);
+        col.addView(saverDate, dp2);
+        box.addView(col, new FrameLayout.LayoutParams(-1, -1));
+
+        screenSaver = box;
+        screenSaver.setOnClickListener(v -> hideScreensaver());
+        return box;
+    }
+
+    private final Runnable saverTick = new Runnable() {
+        @Override public void run() {
+            if (screenSaver == null || screenSaver.getVisibility() != View.VISIBLE) return;
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            saverClock.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(c.getTime()));
+            saverDate.setText(new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault())
+                    .format(c.getTime()).toUpperCase(Locale.getDefault()));
+            // Nudge the text a little every minute so a static panel does not burn in.
+            int dx = (c.get(Calendar.MINUTE) % 2 == 0) ? 1 : -1;
+            saverClock.animate().translationX(dp(dx * 6)).setDuration(800).start();
+            handler.postDelayed(this, 30000);
+        }
+    };
+
+    private final Runnable idleCheck = new Runnable() {
+        @Override public void run() {
+            if (saverMinutes <= 0 || isFinishing()) return;
+            boolean busy = inputsPopup != null || askDialog != null || !hasWindowFocus();
+            if (!busy && screenSaver != null && screenSaver.getVisibility() != View.VISIBLE
+                    && SystemClock.elapsedRealtime() - lastInteraction >= saverMinutes * 60000L) {
+                showScreensaver();
+            }
+            handler.postDelayed(this, 30000);
+        }
+    };
+
+    private void showScreensaver() {
+        if (screenSaver == null) return;
+        if (wallFront.getDrawable() != null) saverPhoto.setImageDrawable(wallFront.getDrawable());
+        screenSaver.setAlpha(0f);
+        screenSaver.setVisibility(View.VISIBLE);
+        screenSaver.animate().alpha(1f).setDuration(900).start();
+        handler.removeCallbacks(saverTick);
+        handler.post(saverTick);
+    }
+
+    private void hideScreensaver() {
+        handler.removeCallbacks(saverTick);
+        if (screenSaver == null || screenSaver.getVisibility() != View.VISIBLE) return;
+        screenSaver.animate().alpha(0f).setDuration(300)
+                .withEndAction(() -> screenSaver.setVisibility(View.GONE)).start();
+    }
+
+    private boolean screensaverVisible() {
+        return screenSaver != null && screenSaver.getVisibility() == View.VISIBLE;
+    }
+
+    @Override
+    public void onUserInteraction() {
+        lastInteraction = SystemClock.elapsedRealtime();
+        if (screensaverVisible()) hideScreensaver();
+        super.onUserInteraction();
+    }
+
     private void launchVoice() {
         if (launch(new Intent(Intent.ACTION_VOICE_COMMAND))) return;
         launch(new Intent("android.intent.action.ASSIST"));
@@ -2405,7 +2662,7 @@ public class MainActivity extends Activity {
         }
         switch (action) {
             case "inputs":
-                if (pills.size() > 1) { showInputs(pills.get(1)); return true; }
+                if (inputsPill != null) { showInputs(inputsPill); return true; }
                 return false;
             case "assist":
                 launchVoice();
@@ -2421,18 +2678,24 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        lastInteraction = SystemClock.elapsedRealtime();
+        if (screensaverVisible()) {
+            // The press that wakes the screen is swallowed: it must not also open an app.
+            if (e.getAction() == KeyEvent.ACTION_DOWN) hideScreensaver();
+            return true;
+        }
         if (e.getAction() == KeyEvent.ACTION_UP && performKeyAction(keyMap.get(e.getKeyCode()))) {
             return true;
         }
         // Menu key on the remote opens the Inputs dropdown.
-        if (e.getKeyCode() == KeyEvent.KEYCODE_MENU && e.getAction() == KeyEvent.ACTION_UP && !pills.isEmpty()) {
-            showInputs(pills.get(0));
+        if (e.getKeyCode() == KeyEvent.KEYCODE_MENU && e.getAction() == KeyEvent.ACTION_UP) {
+            if (inputsPill != null) showInputs(inputsPill);
             return true;
         }
         // The tuner key no longer has a handler (globalkeyhandler is disabled): use it for Inputs.
         if ((e.getKeyCode() == KeyEvent.KEYCODE_GUIDE || e.getKeyCode() == KeyEvent.KEYCODE_TV)
-                && e.getAction() == KeyEvent.ACTION_UP && pills.size() > 1) {
-            showInputs(pills.get(1));
+                && e.getAction() == KeyEvent.ACTION_UP) {
+            if (inputsPill != null) showInputs(inputsPill);
             return true;
         }
         return super.dispatchKeyEvent(e);

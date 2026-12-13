@@ -44,10 +44,13 @@ pm grant com.mihir.tvhome android.permission.ACCESS_FINE_LOCATION     # Wi-Fi SS
 appops set com.mihir.tvhome GET_USAGE_STATS allow                     # recents row
 pm grant com.mihir.tvhome android.permission.READ_TV_LISTINGS         # Watch Next (dangerous here)
 cmd notification allow_listener com.mihir.tvhome/.MediaListenerService # media sessions
+pm grant com.mihir.tvhome android.permission.RECORD_AUDIO              # Ask AI (speech)
+pm grant com.mihir.tvhome android.permission.WRITE_SECURE_SETTINGS     # re-add our own a11y service
+pm grant com.mihir.tvhome android.permission.READ_MEDIA_IMAGES          # own wallpapers
 ```
 
-`INTERNET` is declared in the manifest and used only to fetch the cover-art URL the media session
-declares (Spotify's 640 px CDN copy instead of the 300 px inline bitmap).
+`INTERNET` covers the cover-art URL the media session declares (Spotify's 640 px CDN copy instead of
+the 300 px inline bitmap), the weather, the photo of the day and the optional Ask AI endpoint.
 
 ## HOME takeover
 
@@ -132,27 +135,35 @@ for **video** apps, and `computeProgress()` merges that with any Watch Next rows
   hide: 1.2 s delay + 700 ms fade (tolerates buffering between tracks); **track changes swap the art
   instantly** while the backdrop is visible. `BUFFERING` counts as playing.
 - **Header**: greeting, clock, date, **weather** (Open-Meteo, no key: current temperature plus
-  today's high/low, `weather_city` in `config.xml`); pills for **voice** (Assistant), **Inputs**,
+  today's high/low, `weather_city` in `config.xml`); painted from the cached reading on the first
+  frame, refreshed every 30 minutes. Pills for **✦ IA** (Ask AI), **voice** (Assistant), **Inputs**,
   **Wi-Fi** (SSID), **Settings**.
 - **Photo of the day**: optional (`bing_wallpaper` in `config.xml`), cached per date, falls back to
   the bundled photos when offline.
-- **AI control (MCP)**: `:8765`, off by default; long-press Settings to enable and show a 6-digit
-  pairing code. Tools: `get_status`, `list_apps`, `launch_app`, `media`, `volume`, `set_input`,
-  `show_message`, plus `read_screen`, `click_text`, `global_action`, `type_text` when the opt-in
+- **Ask AI**: ✦ pill → speech recogniser (pt-BR) or a typed question → any OpenAI-compatible
+  endpoint. Credentials live in `/sdcard/Android/data/com.mihir.tvhome/files/ai.json`, never in the
+  repo. The answer is shown and spoken (TTS, pt-BR).
+- **Screensaver**: after `screensaver_minutes` (10) idle minutes the current photo dims and a large
+  clock appears; the first key press only wakes it.
+- **AI control (MCP)**: `:8765` in a **foreground service** (survives another app being in front),
+  off by default; long-press Settings to enable and show a 6-digit pairing code. Tools:
+  `get_status`, `list_apps`, `launch_app`, `media`, `volume`, `set_input`, `show_message`,
+  `open_uri`, plus `read_screen`, `click_text`, `global_action`, `type_text` when the opt-in
   accessibility service is enabled. See [MCP.md](MCP.md).
 - **Remote remapper**: `key_map` in `config.xml` (`KEYCODE=app:<pkg> | inputs | assist | home`).
 - **Own wallpapers**: images in `Pictures/tvhome` (via MediaStore, `READ_MEDIA_IMAGES`) win over
   Bing and the bundled rotation.
 - **Dock**: up to **8** apps, tiles capped at 150 dp (four apps no longer stretch into a tall row),
   no background band, **left-aligned with the title**. Apps persisted on the device; **long-press a
-  tile** to pin/unpin, open app info, or open (a 9th app shows a toast). Apps declared in
-  `config.xml` return to their configured position when re-pinned.
+  tile** to pin/unpin, **move left/right** (edges dimmed), open app info, or open (a 9th app shows a
+  toast). Apps declared in `config.xml` return to their configured position when re-pinned.
 - **Now playing**: sits **under the top-right pills**; compact (72 dp art, 13 sp title, 34×26 dp
   controls). Art, title (marquee), artist, progress, **prev / play-pause / next** as flat vector
   icons. Entering from the dock or the pills lands on **play/pause**, with the card ring lit and the
   focused control drawn as a **white pill with a black glyph**; card ⇄ controls cycle. Clicking the
-  card opens the playing app. When the session is gone, the card shows the newest history entry with
-  frozen progress and no controls.
+  card opens the playing app. A session left in `STATE_NONE` by a suspended streamer (Spotify after a
+  reboot) still binds, so the card keeps its controls; only when the session is really gone does it
+  show the newest history entry with frozen progress and no buttons.
 - **Continue watching**: video only, horizontally scrolled, up to 15 titles, title marquee while
   focused, progress line with a dark scrim.
 - **Recents**: up to 5 apps by last use, refreshed on every return to the home.
@@ -182,7 +193,11 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
 - Watch Next stays unusable until the vendor fixes the URI; revisit if a firmware update changes it.
 - `com.google.android.tv.remote.service` was updated during the session and the Android phone remote
   flapped for a while; re-pairing fixed it. If it returns, `pm uninstall-system-updates` reverts it.
-- Not implemented: in-app dock edit mode, custom wallpapers from `/sdcard/Pictures`.
+- Deferred on purpose: **plugins** (Jellyfin/Plex/Emby/Kodi/Stremio) and **Trakt/Simkl sync** —
+  both need the owner's accounts and OAuth tokens, so they cannot be verified from here; the MCP
+  `open_uri` covers "jump straight to a title" in the meantime.
+- The vendor's own `com.android.tv.settings` sometimes reopens after `am force-stop`; the install
+  script no longer force-stops it (Home is enough).
 
 ---
 
@@ -264,3 +279,48 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
 - **Verified at source**: Open-Meteo and Bing endpoints called live on 2026-12-13 (no key required).
 - **Open / next step**: the server lives in the launcher activity, so it stops if the launcher process
   dies; move it to a foreground service if that becomes a problem.
+
+### [2026-12-13] Screen control, a foreground MCP service, Ask AI and a screensaver
+
+- **Outcome**: done — implemented and validated on the device (curl + screenshots, cold-start
+  screenshots at 1.4 s).
+- **Decisions**:
+  - Screen control through an opt-in accessibility service instead of key injection: an app cannot
+    inject key events, and `read_screen`/`click_text`/`type_text` are what let an agent navigate
+    inside Netflix/YouTube.
+  - The MCP server moved from the activity into a `specialUse` foreground service, otherwise it dies
+    exactly when it is needed (another app in front).
+  - `open_uri` with a scheme deny list instead of a `play_title` tool: resolution belongs to the
+    agent, and refusing `file`/`content`/`intent`/`javascript`/`data`/`market` keeps the promise of
+    no arbitrary intents.
+  - Ask AI credentials live in the app's own external folder (`ai.json`), so the key never enters the
+    repository or the APK; the pill explains the setup when the file is missing.
+  - Dock reordering in the long-press menu (edges shown dimmed) with focus following the moved tile.
+  - Screensaver as an overlay in the activity (photo + clock), not a dreaming service: no extra
+    process, and the first key only wakes it.
+- **Learnings (portable)**: yes
+  - **`am force-stop <pkg>` clears this TV's accessibility grant** (`enabled_accessibility_services`
+    → `null`). Any "screen tools stopped working" report after a force-stop is this. Re-add the
+    service and grant `WRITE_SECURE_SETTINGS` if the app should heal itself.
+  - A suspended media session may sit in `PlaybackState.STATE_NONE` **with metadata and working
+    transport controls** (Spotify after a reboot). Filtering on PLAYING/PAUSED makes a live card look
+    dead; bind `NONE` as a last resort and the controls work.
+  - A deferred network load must not own the *cached* paint: show the stored value on the first
+    frame and let the fetch correct it, or a cold start looks like a regression.
+  - Scoped storage: `File.listFiles()` on `/sdcard/Pictures` returns nothing even with the permission
+    granted; list through `MediaStore` and open by `content://` URI.
+  - Files pushed with `adb push` cannot be read by the app unless they are world-readable (0644); the
+    app-specific folder `/sdcard/Android/data/<pkg>/files/` is the exception that works for config.
+  - Android 9+ blocks **cleartext HTTP** in the client: a LAN LLM endpoint (`http://192.168.x.x:port`)
+    fails with a bare `IOException` until `usesCleartextTraffic` is set.
+  - Indexes into a `List` of pills break as soon as a pill is added: keep a reference to the widget
+    instead of `pills.get(1)`.
+- **Gotchas**: `input text` escapes spaces as `%s`; the accessibility grant is per component, so the
+  package name alone is not enough to rebuild the setting string.
+- **Evidence**: `tools/list` → 12 tools; `read_screen` → 12 nodes on the Settings app and 55 on the
+  home; `global_action home`/`back` → `ok`; `get_status` with the launcher in the background reported
+  `com.android.tv.settings`; Ask AI answered through a local mock endpoint (auth header and model
+  received); screensaver screenshot at 1 idle minute and a second one after a single key press;
+  cold-start screenshot at 1.4 s with weather, wallpaper and transport controls.
+- **Verified at source**: n/a (Android framework behaviour observed on the device).
+- **Open / next step**: plugins and Trakt/Simkl are deferred (need the owner's accounts).

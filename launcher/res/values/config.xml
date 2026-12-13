@@ -40,6 +40,16 @@
          Needs READ_MEDIA_IMAGES granted (adb shell pm grant com.mihir.tvhome android.permission.READ_MEDIA_IMAGES). -->
     <string name="photos_folder" translatable="false">/sdcard/Pictures/tvhome</string>
 
+    <!-- Ask AI (✦ pill). Any OpenAI-compatible endpoint. The key is NOT here: it belongs in
+         /sdcard/Android/data/com.mihir.tvhome/files/ai.json, which never enters the repository.
+         {"endpoint":"https://api.deepseek.com/v1/chat/completions",
+          "model":"deepseek-chat","key":"sk-..."} -->
+    <string name="ai_endpoint" translatable="false"></string>
+    <string name="ai_model" translatable="false"></string>
+
+    <!-- Full-screen clock over the photo after N idle minutes; 0 disables it. -->
+    <integer name="screensaver_minutes">10</integer>
+
     <!-- Remote remapper: "KEYCODE=action". action: app:<package> | inputs | assist | home.
          Example: <item>KEYCODE_TV=app:com.netflix.ninja</item> -->
     <string-array name="key_map">

@@ -73,6 +73,12 @@ which apps the household actually uses. Record the current HOME activity — it 
 | `live_tv_package` | e.g. `com.realtek.tv`, `com.tcl.tv`, `com.mediatek.wwtv.tvcenter` |
 | `input_picker_package` | the manufacturer source picker |
 | `columns` | tiles per row (5 fits 16:9 at 720p) |
+| `weather_city` | city for the weather line (empty hides it) |
+| `bing_wallpaper` | `true` to use Bing's photo of the day as the wallpaper |
+| `photos_folder` | folder the launcher reads user photos from (`Pictures/tvhome`) |
+| `screensaver_minutes` | idle minutes before the clock screensaver (`0` disables it) |
+| `ai_endpoint` / `ai_model` | leave empty: the key belongs in `ai.json` on the device |
+| `key_map` | remote remapper, `KEYCODE=app:<pkg> \| inputs \| assist \| home` |
 
 `launcher/AndroidManifest.xml` → `<queries>`: **declare the same packages you reference** (Live TV,
 input picker, and any package the launcher checks). Android 11+ hides packages from apps that do
@@ -110,6 +116,9 @@ adb -s $D shell 'pm grant com.mihir.tvhome android.permission.ACCESS_FINE_LOCATI
 adb -s $D shell 'appops set com.mihir.tvhome GET_USAGE_STATS allow'
 adb -s $D shell 'pm grant com.mihir.tvhome android.permission.READ_TV_LISTINGS'
 adb -s $D shell 'cmd notification allow_listener com.mihir.tvhome/.MediaListenerService'
+adb -s $D shell 'pm grant com.mihir.tvhome android.permission.RECORD_AUDIO'
+adb -s $D shell 'pm grant com.mihir.tvhome android.permission.READ_MEDIA_IMAGES'
+adb -s $D shell 'pm grant com.mihir.tvhome android.permission.WRITE_SECURE_SETTINGS'
 ```
 
 | Permission | Why | If missing |
@@ -118,6 +127,21 @@ adb -s $D shell 'cmd notification allow_listener com.mihir.tvhome/.MediaListener
 | `GET_USAGE_STATS` (appop) | the "recently used" row | row is hidden |
 | `READ_TV_LISTINGS` | Watch Next rows | only the session history is used |
 | notification listener | read media sessions (now playing + continue watching) | both are hidden |
+| `RECORD_AUDIO` | Ask AI (speech recogniser) | it falls back to typing the question |
+| `READ_MEDIA_IMAGES` | own wallpapers from `Pictures/tvhome` | Bing / bundled photos only |
+| `WRITE_SECURE_SETTINGS` | re-add **our own** accessibility service after a force-stop | screen tools stay off until you re-enable them |
+
+Then, once, the opt-in accessibility service for screen control (an app cannot inject key events):
+
+```bash
+adb -s $D shell 'settings put secure enabled_accessibility_services \
+  com.mihir.tvhome/com.mihir.tvhome.TvAccessibilityService'
+adb -s $D shell 'settings put secure accessibility_enabled 1'
+```
+
+`ENABLE_ACCESSIBILITY=1 bash launcher/build-and-install.sh` does that for you on every rebuild, and
+remember whether it was on before reinstalling (this TV drops the grant when the package is
+replaced or force-stopped).
 
 `READ_TV_LISTINGS` is `dangerous` on the Philips/KTC we tested, so `pm grant` works. On a build
 where it is signature-only, skip it: the session-history fallback still works.
@@ -179,6 +203,25 @@ the stock launcher's promo customizer, factory test apps, the built-in browser, 
 - [ ] Long-press a tile: pin/unpin, app info, open.
 - [ ] Reboot: the launcher is still HOME, the disabled packages are still disabled.
 
+## 8b. Ask AI (optional)
+
+Any OpenAI-compatible endpoint works (OpenAI, DeepSeek, Groq, OpenRouter, Ollama's OpenAI shim, LM
+Studio). Nothing is stored in the repository: the key lives in the app's own external folder.
+
+```bash
+cat > /tmp/ai.json <<'JSON'
+{"endpoint":"https://api.deepseek.com/v1/chat/completions",
+ "model":"deepseek-chat",
+ "key":"sk-..."}
+JSON
+adb -s $D push /tmp/ai.json /sdcard/Android/data/com.mihir.tvhome/files/ai.json
+adb -s $D shell 'chmod 644 /sdcard/Android/data/com.mihir.tvhome/files/ai.json'
+```
+
+Press **✦ IA**, ask out loud; the answer appears and is spoken. Delete the file to disable it (the
+pill then shows the setup instructions). A plain-HTTP endpoint on the LAN also works, because the
+manifest sets `usesCleartextTraffic`.
+
 ## 9. Record the model
 
 Add `examples/<vendor>-<model>/debloat.txt` and a short note with the profile (SoC, Android version,
@@ -228,6 +271,20 @@ panel/render size, live TV package). The next setup starts from that instead of 
 19. **Marquee needs `setSelected(true)`** (or focus) — `setEllipsize(MARQUEE)` alone does nothing.
 20. **The notification-listener registration can throw at `onCreate`** if it runs before the grant is
     effective; poll `getActiveSessions(getComponentName())` on a timer instead of relying on it.
+21. **`am force-stop <your pkg>` wipes the accessibility grant** on this TV (the setting becomes
+    `null`), so screen control "breaks" after every force-stop. Re-apply it, or grant
+    `WRITE_SECURE_SETTINGS` and let the app re-add its own component (it never touches another).
+22. **A suspended streamer keeps a session in `STATE_NONE`** with metadata and working transport
+    controls. Filtering only `PLAYING`/`PAUSED` renders a dead-looking card without buttons.
+23. **Show cached data before the network.** A deferred fetch that also owns the first paint makes a
+    cold start look broken (weather blank, wallpaper black).
+24. **Scoped storage blocks `File.listFiles()` on `/sdcard/Pictures`** even with the permission:
+    list through `MediaStore` and open the `content://` URI.
+25. **Cleartext HTTP is blocked** (targetSdk ≥ 28): a LAN LLM endpoint fails with a bare `IOException`
+    until `android:usesCleartextTraffic="true"`.
+26. **`adb push` into `/sdcard` gives the file the shell uid**; the app cannot read it unless it is
+    world-readable. `/sdcard/Android/data/<pkg>/files/` is the folder that works for config files
+    (that is where `ai.json` goes).
 
 ## What not to do
 

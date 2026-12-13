@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.mihir.tvhome"
-    android:versionCode="1"
-    android:versionName="1.0">
+    android:versionCode="2"
+    android:versionName="1.1">
 
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Volume control for the MCP tools. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Ask AI: speech recognition of the question. Nothing is recorded by the launcher itself. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Custom wallpapers from /sdcard/Pictures/tvhome (granted over ADB or by the user). -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission
@@ -47,6 +49,7 @@
         android:icon="@drawable/ic_home"
         android:banner="@drawable/ic_home"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Home">
 
         <activity
