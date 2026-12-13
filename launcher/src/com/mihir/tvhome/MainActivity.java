@@ -499,14 +499,11 @@ public class MainActivity extends Activity {
         dockRow.setGravity(Gravity.CENTER);
         dockRow.setClipChildren(false);
         dockRow.setClipToPadding(false);
-        dockRow.setPadding(dp(14), dp(14), dp(14), dp(14));
-        GradientDrawable band = new GradientDrawable();
-        band.setCornerRadius(dp(26));
-        band.setColor(0x1FFFFFFF);
-        band.setStroke(dp(1), 0x14FFFFFF);
-        dockRow.setBackground(band);
+        dockRow.setPadding(0, 0, 0, 0);
+        dockRow.setBackground(null);
         LinearLayout.LayoutParams dockLp = new LinearLayout.LayoutParams(-2, -2);
-        dockLp.gravity = Gravity.CENTER_HORIZONTAL;
+        dockLp.gravity = Gravity.START;
+        dockLp.leftMargin = dp(8);
         bottom.addView(dockRow, dockLp);
 
         // In-progress titles: right under the dock, only when there is data.
@@ -949,7 +946,7 @@ public class MainActivity extends Activity {
         // Fixed-width tiles (capped) keep the band short: 4 apps are 150dp, 8 shrink to fit.
         int gap = dp(10);
         int screenW = getResources().getDisplayMetrics().widthPixels;
-        int available = screenW - dp(96) - dp(28) - dp(16);
+        int available = screenW - dp(96) - dp(16);
         int count = Math.max(1, dock.size());
         int tileW = Math.min(dp(150), (available - gap * (count - 1)) / count);
         for (int i = 0; i < dock.size(); i++) {
