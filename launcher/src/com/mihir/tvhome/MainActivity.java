@@ -13,6 +13,7 @@ import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -29,6 +30,7 @@ import android.media.session.PlaybackState;
 import android.media.tv.TvContract;
 import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -84,10 +86,18 @@ public class MainActivity extends Activity {
         int color;
     }
 
+    /** One Watch Next entry: a title the user stopped part-way through. */
+    static final class WatchItem {
+        String title, pkg, intentUri;
+        long positionMs, durationMs, engagedAt;
+        App app;
+    }
+
     private final Map<String, Integer> colorCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final List<View> dockCards = new ArrayList<>();
     private final List<View> gridCards = new ArrayList<>();
     private final List<View> recentCards = new ArrayList<>();
+    private final List<View> progressCards = new ArrayList<>();
     private final List<View> pills = new ArrayList<>();
 
     private HomeScrollView scroll;
@@ -95,7 +105,8 @@ public class MainActivity extends Activity {
     private FrameLayout hero;
     private LinearLayout grid;
     private LinearLayout recentRow;
-    private TextView recentLabel;
+    private LinearLayout progressRow;
+    private TextView recentLabel, progressLabel;
     private View glow;
     private ImageView wallBack, wallFront;
     private View gridShade;
@@ -120,6 +131,7 @@ public class MainActivity extends Activity {
     private TextView npTitle, npArtist;
     private NowPlayingBar npBar;
     private MediaController npController;
+    private String npPackage;
     private long npDuration, npPosition;
     private float npSpeed;
     private long npUpdatedAt;
@@ -308,6 +320,15 @@ public class MainActivity extends Activity {
         nowPlayingRow.setBackground(npBg);
         nowPlayingRow.setPadding(dp(10), dp(8), dp(16), dp(8));
         nowPlayingRow.setVisibility(View.GONE);
+        nowPlayingRow.setId(View.generateViewId());
+        nowPlayingRow.setFocusable(true);
+        nowPlayingRow.setClickable(true);
+        nowPlayingRow.setOnClickListener(v -> { if (npPackage != null) openPackage(npPackage); });
+        nowPlayingRow.setOnFocusChangeListener((v, has) -> {
+            npBg.setStroke(dp(2), has ? 0xFFFFFFFF : 0x26FFFFFF);
+            v.setBackground(npBg);
+            v.animate().scaleX(has ? 1.04f : 1f).scaleY(has ? 1.04f : 1f).setDuration(180).start();
+        });
 
         npArt = new ImageView(this);
         npArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -376,6 +397,20 @@ public class MainActivity extends Activity {
         recentRow.setClipToPadding(false);
         recentRow.setVisibility(View.GONE);
         content.addView(recentRow, llp(-1, -2, dp(68), 0, dp(68), dp(30)));
+
+        // In-progress titles from Watch Next: below recents, only when the provider has data.
+        progressLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
+        progressLabel.setText("CONTINUAR ASSISTINDO");
+        progressLabel.setLetterSpacing(0.22f);
+        progressLabel.setVisibility(View.GONE);
+        content.addView(progressLabel, llp(-2, -2, dp(68), dp(4), 0, dp(14)));
+
+        progressRow = new LinearLayout(this);
+        progressRow.setOrientation(LinearLayout.HORIZONTAL);
+        progressRow.setClipChildren(false);
+        progressRow.setClipToPadding(false);
+        progressRow.setVisibility(View.GONE);
+        content.addView(progressRow, llp(-1, -2, dp(68), 0, dp(68), dp(30)));
 
         appsLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
         appsLabel.setText("ALL APPS");
@@ -491,6 +526,7 @@ public class MainActivity extends Activity {
         final List<App> dock = new ArrayList<>();
         final List<App> rest = new ArrayList<>();
         final List<App> recent = new ArrayList<>();
+        final List<WatchItem> watch = new ArrayList<>();
     }
 
     /** Worker thread: package query, label/banner load and glow colour sampling. */
@@ -536,7 +572,54 @@ public class MainActivity extends Activity {
                 set.recent.add(a);
             }
         }
+        set.watch.addAll(queryWatchNext(allApps));
         return set;
+    }
+
+    /** Worker thread: Watch Next rows, newest engagement first. Needs READ_TV_LISTINGS. */
+    private List<WatchItem> queryWatchNext(Map<String, App> apps) {
+        List<WatchItem> out = new ArrayList<>();
+        // Android TV uses watch-next-programs; this vendor build answers to watch_next_program.
+        String[] uris = {"content://android.media.tv/watch_next_program",
+                         "content://android.media.tv/watch-next-programs"};
+        for (String u : uris) {
+            Cursor c = null;
+            try {
+                c = getContentResolver().query(Uri.parse(u), null, null, null, null);
+                if (c == null) continue;
+                int iTitle = c.getColumnIndex("title");
+                int iIntent = c.getColumnIndex("intent_uri");
+                int iPkg = c.getColumnIndex("package_name");
+                int iPos = c.getColumnIndex("last_playback_position_millis");
+                int iDur = c.getColumnIndex("duration_millis");
+                int iEng = c.getColumnIndex("last_engagement_time_utc_millis");
+                Map<String, WatchItem> seen = new HashMap<>();
+                while (c.moveToNext()) {
+                    WatchItem w = new WatchItem();
+                    w.title = iTitle >= 0 ? c.getString(iTitle) : null;
+                    w.intentUri = iIntent >= 0 ? c.getString(iIntent) : null;
+                    w.pkg = iPkg >= 0 ? c.getString(iPkg) : null;
+                    w.positionMs = iPos >= 0 ? c.getLong(iPos) : 0;
+                    w.durationMs = iDur >= 0 ? c.getLong(iDur) : 0;
+                    w.engagedAt = iEng >= 0 ? c.getLong(iEng) : 0;
+                    if (w.title == null || (w.intentUri == null && w.pkg == null)) continue;
+                    if (w.durationMs > 0 && w.positionMs >= w.durationMs) continue; // finished
+                    w.app = w.pkg != null ? apps.get(w.pkg) : null;
+                    String key = w.pkg + "|" + w.title;
+                    WatchItem prev = seen.get(key);
+                    if (prev == null || w.engagedAt > prev.engagedAt) seen.put(key, w);
+                }
+                out.addAll(seen.values());
+                Collections.sort(out, (x, y) -> Long.compare(y.engagedAt, x.engagedAt));
+                while (out.size() > cols) out.remove(out.size() - 1);
+            } catch (RuntimeException ignored) {
+                out.clear();
+            } finally {
+                if (c != null) c.close();
+            }
+            if (!out.isEmpty()) break;
+        }
+        return out;
     }
 
     /** Worker thread: last-used time per package, or empty when usage access is not granted. */
@@ -624,6 +707,27 @@ public class MainActivity extends Activity {
         }
         recentRow.setVisibility(set.recent.isEmpty() ? View.GONE : View.VISIBLE);
         recentLabel.setVisibility(set.recent.isEmpty() ? View.GONE : View.VISIBLE);
+
+        // In-progress titles from Watch Next, below recents, only when there is data.
+        progressRow.removeAllViews();
+        progressCards.clear();
+        if (!set.watch.isEmpty()) {
+            for (int i = 0; i < set.watch.size(); i++) {
+                WatchItem w = set.watch.get(i);
+                float frac = w.durationMs > 0 ? (float) w.positionMs / w.durationMs : -1f;
+                View tile = watchTile(w, frac);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
+                p.setMargins(i == 0 ? 0 : dp(10), 0, i == set.watch.size() - 1 ? 0 : dp(10), 0);
+                progressRow.addView(tile, p);
+            }
+            for (int i = set.watch.size(); i < cols; i++) {
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 1, 1f);
+                p.setMargins(dp(10), 0, i == cols - 1 ? 0 : dp(10), 0);
+                progressRow.addView(new View(this), p);
+            }
+        }
+        progressRow.setVisibility(set.watch.isEmpty() ? View.GONE : View.VISIBLE);
+        progressLabel.setVisibility(set.watch.isEmpty() ? View.GONE : View.VISIBLE);
 
         appsLabel.setVisibility(rest.isEmpty() ? View.GONE : View.VISIBLE);
         wireFocus();
@@ -719,9 +823,106 @@ public class MainActivity extends Activity {
         return box;
     }
 
+    /** Card for a Watch Next title: the app's art, the title underneath and a resume progress line. */
+    private View watchTile(WatchItem w, float fraction) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setClipChildren(false);
+        box.setClipToPadding(false);
+
+        FrameLayout card = new AspectFrame(this);
+        card.setId(View.generateViewId());
+        card.setFocusable(true);
+        card.setClickable(true);
+        card.setContentDescription(w.title);
+        card.setClipToOutline(true);
+        card.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(10));
+            }
+        });
+        int base = w.app != null ? w.app.color : 0xFF3A3A3A;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(w.app != null && w.app.isBanner ? 0xFF1C1C1E : darken(base, 0.45f));
+        card.setBackground(bg);
+
+        if (w.app != null && w.app.art != null) {
+            ImageView img = new ImageView(this);
+            img.setImageDrawable(w.app.art);
+            if (w.app.isBanner) {
+                img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            } else {
+                img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                img.setPadding(dp(18), dp(10), dp(18), dp(10));
+            }
+            card.addView(img, new FrameLayout.LayoutParams(-1, -1));
+        }
+
+        if (fraction >= 0f) {
+            NowPlayingBar bar = new NowPlayingBar(this);
+            bar.setProgress(fraction);
+            FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-1, dp(6), Gravity.BOTTOM);
+            barLp.leftMargin = dp(10);
+            barLp.rightMargin = dp(10);
+            barLp.bottomMargin = dp(10);
+            card.addView(bar, barLp);
+        }
+
+        GradientDrawable ring = new GradientDrawable();
+        ring.setCornerRadius(dp(10));
+        ring.setStroke(dp(2), 0xE6FFFFFF);
+        ring.setOrientation(GradientDrawable.Orientation.TL_BR);
+        ring.setColors(new int[]{0x26FFFFFF, 0x00FFFFFF, 0x00FFFFFF});
+        View shine = new View(this);
+        shine.setBackground(ring);
+        shine.setAlpha(0f);
+        card.addView(shine, new FrameLayout.LayoutParams(-1, -1));
+
+        box.addView(card, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView label = text(11, "sans-serif-medium", Color.WHITE);
+        label.setText(w.title);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setGravity(Gravity.CENTER);
+        box.addView(label, llp(-1, dp(18), 0, dp(8), 0, 0));
+
+        card.setOnClickListener(v -> openWatch(w));
+        card.setOnFocusChangeListener((v, has) -> {
+            float s = has ? 1.1f : 1f;
+            v.animate().scaleX(s).scaleY(s).translationZ(has ? dp(14) : 0)
+                    .setInterpolator(has ? new OvershootInterpolator(1.8f) : new DecelerateInterpolator())
+                    .setDuration(has ? 320 : 200).start();
+            shine.animate().alpha(has ? 1f : 0f).setDuration(160).start();
+            if (!has) return;
+            lastFocusedId = v.getId();
+            fadeGlow(0.35f);
+            title.animate().alpha(0f).setDuration(200).start();
+            scrollToRow(box);
+        });
+
+        progressCards.add(card);
+        return box;
+    }
+
+    /** Watch Next hands back a per-title intent; fall back to the app when it does not resolve. */
+    private void openWatch(WatchItem w) {
+        if (w.intentUri != null) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(w.intentUri))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            } catch (RuntimeException ignored) { }
+        }
+        if (w.pkg != null) openPackage(w.pkg);
+    }
+
     /** Explicit D-pad targets: one row per press, ends of rows and of the top bar don't wrap. */
     private void wireFocus() {
-        int d = dockCards.size(), g = gridCards.size(), rc = recentCards.size();
+        if (pills.isEmpty()) return;
+        int d = dockCards.size(), g = gridCards.size();
+        int rc = recentCards.size(), pc = progressCards.size();
+        boolean np = nowPlayingRow != null && nowPlayingRow.getVisibility() == View.VISIBLE;
         for (int i = 0; i < pills.size(); i++) {
             View p = pills.get(i);
             p.setNextFocusLeftId(i == 0 ? p.getId() : pills.get(i - 1).getId());
@@ -732,24 +933,41 @@ public class MainActivity extends Activity {
         int topId = pills.get(0).getId();
         for (int i = 0; i < d; i++) {
             View c = dockCards.get(i);
-            c.setNextFocusUpId(topId);
+            c.setNextFocusUpId(np ? nowPlayingRow.getId() : topId);
             c.setNextFocusLeftId(i == 0 ? c.getId() : dockCards.get(i - 1).getId());
             c.setNextFocusRightId(i == d - 1 ? c.getId() : dockCards.get(i + 1).getId());
             c.setNextFocusDownId(rc > 0 ? recentCards.get(Math.min(i, rc - 1)).getId()
+                    : pc > 0 ? progressCards.get(Math.min(i, pc - 1)).getId()
                     : g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
+        }
+        if (np) {
+            nowPlayingRow.setNextFocusUpId(topId);
+            nowPlayingRow.setNextFocusDownId(d > 0 ? dockCards.get(d - 1).getId() : topId);
+            nowPlayingRow.setNextFocusLeftId(nowPlayingRow.getId());
+            nowPlayingRow.setNextFocusRightId(nowPlayingRow.getId());
         }
         for (int i = 0; i < rc; i++) {
             View c = recentCards.get(i);
             c.setNextFocusUpId(d > 0 ? dockCards.get(Math.min(i, d - 1)).getId() : topId);
-            c.setNextFocusDownId(g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
+            c.setNextFocusDownId(pc > 0 ? progressCards.get(Math.min(i, pc - 1)).getId()
+                    : g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
             c.setNextFocusLeftId(i == 0 ? c.getId() : recentCards.get(i - 1).getId());
             c.setNextFocusRightId(i == rc - 1 ? c.getId() : recentCards.get(i + 1).getId());
+        }
+        for (int i = 0; i < pc; i++) {
+            View c = progressCards.get(i);
+            c.setNextFocusUpId(rc > 0 ? recentCards.get(Math.min(i, rc - 1)).getId()
+                    : d > 0 ? dockCards.get(Math.min(i, d - 1)).getId() : topId);
+            c.setNextFocusDownId(g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
+            c.setNextFocusLeftId(i == 0 ? c.getId() : progressCards.get(i - 1).getId());
+            c.setNextFocusRightId(i == pc - 1 ? c.getId() : progressCards.get(i + 1).getId());
         }
         int lastRow = (g - 1) / cols;
         for (int j = 0; j < g; j++) {
             View c = gridCards.get(j);
             int r = j / cols, col = j % cols;
             c.setNextFocusUpId(r != 0 ? gridCards.get(j - cols).getId()
+                    : pc > 0 ? progressCards.get(Math.min(col, pc - 1)).getId()
                     : rc > 0 ? recentCards.get(Math.min(col, rc - 1)).getId()
                     : d > 0 ? dockCards.get(Math.min(col, d - 1)).getId() : topId);
             c.setNextFocusDownId(j + cols < g ? gridCards.get(j + cols).getId()
@@ -891,6 +1109,7 @@ public class MainActivity extends Activity {
         }
         MediaMetadata md = c.getMetadata();
         if (md == null) { hideNowPlaying(); return; }
+        npPackage = c.getPackageName();
         CharSequence title = md.getDescription().getTitle();
         CharSequence artist = md.getDescription().getSubtitle();
         if (artist == null) artist = md.getString(MediaMetadata.METADATA_KEY_ARTIST);
@@ -913,6 +1132,7 @@ public class MainActivity extends Activity {
         }
         npDuration = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
         nowPlayingRow.setVisibility(View.VISIBLE);
+        wireFocus();
         tickNowPlaying();
         handler.removeCallbacks(npTick);
         handler.postDelayed(npTick, 1000);
@@ -931,6 +1151,7 @@ public class MainActivity extends Activity {
     private void hideNowPlaying() {
         handler.removeCallbacks(npTick);
         if (nowPlayingRow != null) nowPlayingRow.setVisibility(View.GONE);
+        wireFocus();
     }
 
     private void stopNowPlaying() {
