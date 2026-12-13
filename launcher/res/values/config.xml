@@ -9,7 +9,7 @@
         <item>com.google.android.youtube.tv</item>
         <item>com.amazon.amazonvideo.livingroom</item>
         <item>com.apple.atve.androidtv.appletv</item>
-        <item>com.rtk.mediabrowser</item>
+        <item>com.spotify.tv.android</item>
     </string-array>
 
     <!-- Never shown as tiles: system helpers, and the Live TV app (it's in the Inputs menu). -->

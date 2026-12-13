@@ -16,9 +16,14 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Outline;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.media.tv.TvContract;
 import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
@@ -28,6 +33,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -103,6 +109,28 @@ public class MainActivity extends Activity {
     private int buildGeneration;
     private PopupWindow inputsPopup;
 
+    // "Now playing" card, fed by the active media session.
+    private LinearLayout nowPlayingRow;
+    private ImageView npArt;
+    private TextView npTitle, npArtist;
+    private NowPlayingBar npBar;
+    private MediaController npController;
+    private long npDuration, npPosition;
+    private float npSpeed;
+    private long npUpdatedAt;
+    private final Runnable npTick = new Runnable() {
+        @Override public void run() {
+            if (nowPlayingRow == null || nowPlayingRow.getVisibility() != View.VISIBLE) return;
+            tickNowPlaying();
+            handler.postDelayed(this, 1000);
+        }
+    };
+    private final MediaController.Callback npCallback = new MediaController.Callback() {
+        @Override public void onMetadataChanged(MediaMetadata md) { refreshNowPlaying(); }
+        @Override public void onPlaybackStateChanged(PlaybackState ps) { refreshNowPlaying(); }
+        @Override public void onSessionDestroyed() { hideNowPlaying(); }
+    };
+
     // App discovery, label/banner loading and glow colour sampling are slow on a low-end TV, so they
     // run on one worker thread; only attaching views happens on the UI thread.
     private final java.util.concurrent.ExecutorService io =
@@ -164,6 +192,7 @@ public class MainActivity extends Activity {
         // New photo on return if the current one has been up for the full interval.
         if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
         else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
+        refreshNowPlaying();
     }
 
     @Override
@@ -172,11 +201,13 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(rotateWallpaper);
         unregisterReceiver(tick);
         if (inputsPopup != null) inputsPopup.dismiss();
+        stopNowPlaying();
     }
 
     @Override
     protected void onDestroy() {
         unregisterReceiver(packages);
+        stopNowPlaying();
         io.shutdownNow();
         artPool.shutdownNow();
         super.onDestroy();
@@ -260,6 +291,52 @@ public class MainActivity extends Activity {
         bottom.setClipChildren(false);
         bottom.setClipToPadding(false);
         hero.addView(bottom, lp(-1, -2, Gravity.BOTTOM, dp(48), 0, dp(48), dp(30)));
+
+        // Now playing: small card above the dock, hidden when nothing is playing.
+        nowPlayingRow = new LinearLayout(this);
+        nowPlayingRow.setOrientation(LinearLayout.HORIZONTAL);
+        nowPlayingRow.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable npBg = new GradientDrawable();
+        npBg.setCornerRadius(dp(14));
+        npBg.setColor(0xCC000000);
+        npBg.setStroke(dp(1), 0x26FFFFFF);
+        nowPlayingRow.setBackground(npBg);
+        nowPlayingRow.setPadding(dp(10), dp(8), dp(16), dp(8));
+        nowPlayingRow.setVisibility(View.GONE);
+
+        npArt = new ImageView(this);
+        npArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        npArt.setClipToOutline(true);
+        npArt.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(8));
+            }
+        });
+        nowPlayingRow.addView(npArt, new LinearLayout.LayoutParams(dp(64), dp(64)));
+
+        LinearLayout npText = new LinearLayout(this);
+        npText.setOrientation(LinearLayout.VERTICAL);
+        npTitle = text(14, "sans-serif-medium", Color.WHITE);
+        npTitle.setSingleLine(true);
+        npTitle.setEllipsize(TextUtils.TruncateAt.END);
+        npArtist = text(11, "sans-serif", 0xB3FFFFFF);
+        npArtist.setSingleLine(true);
+        npArtist.setEllipsize(TextUtils.TruncateAt.END);
+        npBar = new NowPlayingBar(this);
+        int npWidth = dp(320);
+        npText.addView(npTitle, new LinearLayout.LayoutParams(npWidth, -2));
+        npText.addView(npArtist, new LinearLayout.LayoutParams(npWidth, -2));
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(npWidth, dp(6));
+        barLp.topMargin = dp(6);
+        npText.addView(npBar, barLp);
+        LinearLayout.LayoutParams npTextLp = new LinearLayout.LayoutParams(-2, -2);
+        npTextLp.leftMargin = dp(12);
+        nowPlayingRow.addView(npText, npTextLp);
+
+        LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(-2, -2);
+        npLp.gravity = Gravity.END;
+        npLp.bottomMargin = dp(14);
+        bottom.addView(nowPlayingRow, npLp);
 
         title = text(34, "sans-serif-light", Color.WHITE);
         title.setAlpha(0f); // revealed with the entrance animation
@@ -690,6 +767,93 @@ public class MainActivity extends Activity {
         return r;
     }
 
+    // ---------------------------------------------------------------- now playing
+
+    /** Read the active media session and render it; hides the card when there is nothing to show. */
+    private void refreshNowPlaying() {
+        MediaSessionManager msm = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
+        if (msm == null) { hideNowPlaying(); return; }
+        List<MediaController> sessions;
+        try {
+            sessions = msm.getActiveSessions(new ComponentName(this, MediaListenerService.class));
+        } catch (SecurityException e) {
+            // Notification-listener access not granted yet: nothing to show, not an error.
+            hideNowPlaying();
+            return;
+        }
+        MediaController best = null;
+        for (MediaController c : sessions) {
+            PlaybackState ps = c.getPlaybackState();
+            if (ps == null) continue;
+            int st = ps.getState();
+            if (st == PlaybackState.STATE_PLAYING) { best = c; break; }
+            if (best == null && (st == PlaybackState.STATE_PAUSED
+                    || st == PlaybackState.STATE_BUFFERING)) best = c;
+        }
+        if (best == null) { hideNowPlaying(); return; }
+        bindNowPlaying(best);
+    }
+
+    private void bindNowPlaying(MediaController c) {
+        if (npController != c) {
+            if (npController != null) {
+                try { npController.unregisterCallback(npCallback); } catch (RuntimeException ignored) { }
+            }
+            npController = c;
+            c.registerCallback(npCallback);
+        }
+        MediaMetadata md = c.getMetadata();
+        if (md == null) { hideNowPlaying(); return; }
+        CharSequence title = md.getDescription().getTitle();
+        CharSequence artist = md.getDescription().getSubtitle();
+        if (artist == null) artist = md.getString(MediaMetadata.METADATA_KEY_ARTIST);
+        npTitle.setText(title != null ? title : "Tocando agora");
+        npArtist.setText(artist != null ? artist : "");
+        Bitmap art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+        if (art == null) art = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
+        if (art == null) art = md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+        if (art != null) {
+            npArt.setImageBitmap(art);
+        } else {
+            try { npArt.setImageDrawable(getPackageManager().getApplicationIcon(c.getPackageName())); }
+            catch (PackageManager.NameNotFoundException e) { npArt.setImageDrawable(null); }
+        }
+        PlaybackState ps = c.getPlaybackState();
+        if (ps != null) {
+            npPosition = ps.getPosition();
+            npSpeed = ps.getPlaybackSpeed();
+            npUpdatedAt = ps.getLastPositionUpdateTime();
+        }
+        npDuration = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
+        nowPlayingRow.setVisibility(View.VISIBLE);
+        tickNowPlaying();
+        handler.removeCallbacks(npTick);
+        handler.postDelayed(npTick, 1000);
+    }
+
+    private void tickNowPlaying() {
+        if (npBar == null) return;
+        if (npDuration <= 0) { npBar.setProgress(0f); return; }
+        long pos = npPosition;
+        if (npSpeed > 0f && npUpdatedAt > 0L) {
+            pos += (long) (npSpeed * (SystemClock.elapsedRealtime() - npUpdatedAt));
+        }
+        npBar.setProgress(pos / (float) npDuration);
+    }
+
+    private void hideNowPlaying() {
+        handler.removeCallbacks(npTick);
+        if (nowPlayingRow != null) nowPlayingRow.setVisibility(View.GONE);
+    }
+
+    private void stopNowPlaying() {
+        handler.removeCallbacks(npTick);
+        if (npController != null) {
+            try { npController.unregisterCallback(npCallback); } catch (RuntimeException ignored) { }
+            npController = null;
+        }
+    }
+
     // ---------------------------------------------------------------- status
 
     private void updateClock() {
@@ -931,6 +1095,30 @@ public class MainActivity extends Activity {
             return true;
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    /** Thin rounded progress line for the now-playing card. */
+    static final class NowPlayingBar extends View {
+        private final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint fg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float progress;
+        NowPlayingBar(Context c) {
+            super(c);
+            bg.setColor(0x33FFFFFF);
+            fg.setColor(0xFFFFFFFF);
+        }
+        void setProgress(float p) {
+            float v = Math.max(0f, Math.min(1f, p));
+            if (Math.abs(v - progress) < 0.002f) return;
+            progress = v;
+            invalidate();
+        }
+        @Override protected void onDraw(Canvas c) {
+            float h = getResources().getDisplayMetrics().density * 3f;
+            float y = (getHeight() - h) / 2f, r = h / 2f;
+            c.drawRoundRect(0, y, getWidth(), y + h, r, r, bg);
+            if (progress > 0f) c.drawRoundRect(0, y, getWidth() * progress, y + h, r, r, fg);
+        }
     }
 
     /** 16:9 container. */

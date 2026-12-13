@@ -66,6 +66,11 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
   dropdown; the remote's Menu key opens it too), **Wi-Fi** (shows the network name) and **Settings**.
 - A dock of your favourite apps. The focused app's name appears above it over a glow coloured from
   its banner. Press Down for every other app in a grid.
+- A **now playing** card above the dock: album art, title, artist and a progress line, read from the
+  active media session. It hides itself when nothing is playing. This needs notification-listener
+  access, which the install script grants over ADB
+  (`cmd notification allow_listener com.mihir.tvhome/.MediaListenerService`); without it the card
+  simply stays hidden.
 - 12 nature photos crossfade every 10 minutes, with a scrim so text stays readable. Swap them in
   `launcher/assets/wallpapers/` (1920×1080 JPEGs, credits in `launcher/WALLPAPER-CREDITS.md`).
 - Deterministic D-pad focus, remembers the last tile, picks up newly installed apps on return.
