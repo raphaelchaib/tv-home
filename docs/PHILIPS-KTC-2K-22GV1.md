@@ -138,7 +138,11 @@ for **video** apps, and `computeProgress()` merges that with any Watch Next rows
   the bundled photos when offline.
 - **AI control (MCP)**: `:8765`, off by default; long-press Settings to enable and show a 6-digit
   pairing code. Tools: `get_status`, `list_apps`, `launch_app`, `media`, `volume`, `set_input`,
-  `show_message`. See [MCP.md](MCP.md).
+  `show_message`, plus `read_screen`, `click_text`, `global_action`, `type_text` when the opt-in
+  accessibility service is enabled. See [MCP.md](MCP.md).
+- **Remote remapper**: `key_map` in `config.xml` (`KEYCODE=app:<pkg> | inputs | assist | home`).
+- **Own wallpapers**: images in `Pictures/tvhome` (via MediaStore, `READ_MEDIA_IMAGES`) win over
+  Bing and the bundled rotation.
 - **Dock**: up to **8** apps, tiles capped at 150 dp (four apps no longer stretch into a tall row),
   no background band, **left-aligned with the title**. Apps persisted on the device; **long-press a
   tile** to pin/unpin, open app info, or open (a 9th app shows a toast). Apps declared in
