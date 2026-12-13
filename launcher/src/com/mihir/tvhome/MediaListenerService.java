@@ -162,7 +162,8 @@ public class MediaListenerService extends NotificationListenerService {
             if (sub == null || sub.length() == 0) sub = md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
             if (sub == null || sub.length() == 0) sub = md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
             String art = saveArt(md, c.getPackageName() + "|" + title);
-            upsert(c.getPackageName(), title.toString(), sub == null ? "" : sub.toString(), pos, duration, art);
+            boolean playing = ps.getState() == PlaybackState.STATE_PLAYING;
+            upsert(c.getPackageName(), title.toString(), sub == null ? "" : sub.toString(), pos, duration, art, playing);
         } catch (RuntimeException ignored) { }
     }
 
@@ -191,7 +192,8 @@ public class MediaListenerService extends NotificationListenerService {
         }
     }
 
-    private void upsert(String pkg, String title, String sub, long pos, long duration, String art) {
+    private void upsert(String pkg, String title, String sub, long pos, long duration, String art,
+                        boolean playing) {
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         try {
             JSONArray old = new JSONArray(sp.getString(KEY, "[]"));
@@ -221,10 +223,9 @@ public class MediaListenerService extends NotificationListenerService {
             item.put("pos", pos);
             item.put("dur", duration);
             item.put("art", art == null ? "" : art);
-            // Only a real advance makes the entry "recent"; a paused app sampled every 15s would
-            // otherwise keep bumping itself above whatever the user just watched.
-            long ts = pos > prevPos + 1000 ? System.currentTimeMillis()
-                    : (prevTs > 0 ? prevTs : System.currentTimeMillis());
+            // "Most recent" means the last thing actually playing, not the furthest position:
+            // restarting a title from the beginning must still move it to the front.
+            long ts = (playing || prevTs == 0) ? System.currentTimeMillis() : prevTs;
             item.put("ts", ts);
             next.put(item);
             for (int i = 0; i < rest.length(); i++) next.put(rest.getJSONObject(i));
