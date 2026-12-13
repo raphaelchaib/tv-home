@@ -94,6 +94,7 @@ public class MainActivity extends Activity {
     }
 
     private final Map<String, Integer> colorCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, App> appByPkg = new HashMap<>();
     private final List<View> dockCards = new ArrayList<>();
     private final List<View> gridCards = new ArrayList<>();
     private final List<View> recentCards = new ArrayList<>();
@@ -211,6 +212,7 @@ public class MainActivity extends Activity {
         if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
         else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
         refreshNowPlaying();
+        refreshDynamicRows();
     }
 
     @Override
@@ -573,17 +575,7 @@ public class MainActivity extends Activity {
         Collections.sort(set.rest, (x, y) -> x.label.compareToIgnoreCase(y.label));
 
         // Recently used apps, newest first (needs usage access; empty without it).
-        Map<String, Long> lastUsed = recentLastUsed();
-        if (!lastUsed.isEmpty()) {
-            List<Map.Entry<String, Long>> byTime = new ArrayList<>(lastUsed.entrySet());
-            Collections.sort(byTime, (x, y) -> Long.compare(y.getValue(), x.getValue()));
-            for (Map.Entry<String, Long> e : byTime) {
-                if (set.recent.size() >= cols) break;
-                App a = allApps.get(e.getKey());
-                if (a == null) continue;
-                set.recent.add(a);
-            }
-        }
+        set.recent.addAll(computeRecent(allApps));
         set.watch.addAll(queryWatchNext(allApps));
         return set;
     }
@@ -630,6 +622,21 @@ public class MainActivity extends Activity {
                 if (c != null) c.close();
             }
             if (!out.isEmpty()) break;
+        }
+        return out;
+    }
+
+    /** Worker thread: recently used launcher apps, newest first. */
+    private List<App> computeRecent(Map<String, App> apps) {
+        List<App> out = new ArrayList<>();
+        Map<String, Long> lastUsed = recentLastUsed();
+        if (lastUsed.isEmpty()) return out;
+        List<Map.Entry<String, Long>> byTime = new ArrayList<>(lastUsed.entrySet());
+        Collections.sort(byTime, (x, y) -> Long.compare(y.getValue(), x.getValue()));
+        for (Map.Entry<String, Long> e : byTime) {
+            if (out.size() >= cols) break;
+            App a = apps.get(e.getKey());
+            if (a != null) out.add(a);
         }
         return out;
     }
@@ -703,43 +710,11 @@ public class MainActivity extends Activity {
             p.setMargins(dp(10), 0, i == cols - 1 ? 0 : dp(10), 0);
             row.addView(new View(this), p);
         }
-        // Recently used apps, between the dock and the full list.
-        if (!set.recent.isEmpty()) {
-            for (int i = 0; i < set.recent.size(); i++) {
-                View tile = tile(set.recent.get(i), recentCards, false);
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
-                p.setMargins(i == 0 ? 0 : dp(10), 0, i == set.recent.size() - 1 ? 0 : dp(10), 0);
-                recentRow.addView(tile, p);
-            }
-            for (int i = set.recent.size(); i < cols; i++) {
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 1, 1f);
-                p.setMargins(dp(10), 0, i == cols - 1 ? 0 : dp(10), 0);
-                recentRow.addView(new View(this), p);
-            }
-        }
-        recentRow.setVisibility(set.recent.isEmpty() ? View.GONE : View.VISIBLE);
-        recentLabel.setVisibility(set.recent.isEmpty() ? View.GONE : View.VISIBLE);
-
-        // In-progress titles from Watch Next, below recents, only when there is data.
-        progressRow.removeAllViews();
-        progressCards.clear();
-        if (!set.watch.isEmpty()) {
-            for (int i = 0; i < set.watch.size(); i++) {
-                WatchItem w = set.watch.get(i);
-                float frac = w.durationMs > 0 ? (float) w.positionMs / w.durationMs : -1f;
-                View tile = watchTile(w, frac);
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
-                p.setMargins(i == 0 ? 0 : dp(10), 0, i == set.watch.size() - 1 ? 0 : dp(10), 0);
-                progressRow.addView(tile, p);
-            }
-            for (int i = set.watch.size(); i < cols; i++) {
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 1, 1f);
-                p.setMargins(dp(10), 0, i == cols - 1 ? 0 : dp(10), 0);
-                progressRow.addView(new View(this), p);
-            }
-        }
-        progressRow.setVisibility(set.watch.isEmpty() ? View.GONE : View.VISIBLE);
-        progressLabel.setVisibility(set.watch.isEmpty() ? View.GONE : View.VISIBLE);
+        appByPkg.clear();
+        for (App a : dock) appByPkg.put(a.pkg, a);
+        for (App a : rest) appByPkg.put(a.pkg, a);
+        applyRecent(set.recent);
+        applyWatch(set.watch);
 
         appsLabel.setVisibility(rest.isEmpty() ? View.GONE : View.VISIBLE);
         wireFocus();
@@ -749,6 +724,71 @@ public class MainActivity extends Activity {
         if (last != null) last.requestFocus();
         else if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();
         if (entrancePending) { entrancePending = false; playEntrance(); }
+    }
+
+    /** UI thread: rebuild the "RECENTES" row from a resolved list. */
+    private void applyRecent(List<App> recent) {
+        recentRow.removeAllViews();
+        recentCards.clear();
+        if (!recent.isEmpty()) {
+            for (int i = 0; i < recent.size(); i++) {
+                View tile = tile(recent.get(i), recentCards, false);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
+                p.setMargins(i == 0 ? 0 : dp(10), 0, i == recent.size() - 1 ? 0 : dp(10), 0);
+                recentRow.addView(tile, p);
+            }
+            for (int i = recent.size(); i < cols; i++) {
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 1, 1f);
+                p.setMargins(dp(10), 0, i == cols - 1 ? 0 : dp(10), 0);
+                recentRow.addView(new View(this), p);
+            }
+        }
+        recentRow.setVisibility(recent.isEmpty() ? View.GONE : View.VISIBLE);
+        recentLabel.setVisibility(recent.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /** UI thread: rebuild the "CONTINUAR ASSISTINDO" row. */
+    private void applyWatch(List<WatchItem> watch) {
+        progressRow.removeAllViews();
+        progressCards.clear();
+        if (!watch.isEmpty()) {
+            for (int i = 0; i < watch.size(); i++) {
+                WatchItem w = watch.get(i);
+                float frac = w.durationMs > 0 ? (float) w.positionMs / w.durationMs : -1f;
+                View tile = watchTile(w, frac);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
+                p.setMargins(i == 0 ? 0 : dp(10), 0, i == watch.size() - 1 ? 0 : dp(10), 0);
+                progressRow.addView(tile, p);
+            }
+            for (int i = watch.size(); i < cols; i++) {
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 1, 1f);
+                p.setMargins(dp(10), 0, i == cols - 1 ? 0 : dp(10), 0);
+                progressRow.addView(new View(this), p);
+            }
+        }
+        progressRow.setVisibility(watch.isEmpty() ? View.GONE : View.VISIBLE);
+        progressLabel.setVisibility(watch.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /**
+     * Coming back from an app changes usage order (and may add Watch Next rows) without changing the
+     * package list, so refresh just those two rows instead of rebuilding every tile.
+     */
+    private void refreshDynamicRows() {
+        if (appByPkg.isEmpty()) return; // first full build still running; it fills the rows
+        final Map<String, App> snapshot = new HashMap<>(appByPkg);
+        final int gen = buildGeneration;
+        io.execute(() -> {
+            final List<App> recent = computeRecent(snapshot);
+            final List<WatchItem> watch = queryWatchNext(snapshot);
+            runOnUiThread(() -> {
+                if (gen != buildGeneration || isDestroyed()) return;
+                applyRecent(recent);
+                applyWatch(watch);
+                wireFocus();
+                if (getCurrentFocus() == null && !dockCards.isEmpty()) dockCards.get(0).requestFocus();
+            });
+        });
     }
 
     /** A 16:9 card with the app's banner; the name shows under it while focused. */
