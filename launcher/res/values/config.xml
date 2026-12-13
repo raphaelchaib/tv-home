@@ -35,4 +35,14 @@
 
     <!-- Use Bing's daily photo as the wallpaper instead of the bundled rotation. -->
     <bool name="bing_wallpaper">true</bool>
+
+    <!-- Custom wallpapers: JPEG/PNG files in this folder replace the bundled photos.
+         Needs READ_MEDIA_IMAGES granted (adb shell pm grant com.mihir.tvhome android.permission.READ_MEDIA_IMAGES). -->
+    <string name="photos_folder" translatable="false">/sdcard/Pictures/tvhome</string>
+
+    <!-- Remote remapper: "KEYCODE=action". action: app:<package> | inputs | assist | home.
+         Example: <item>KEYCODE_TV=app:com.netflix.ninja</item> -->
+    <string-array name="key_map">
+        <item>KEYCODE_TV=inputs</item>
+    </string-array>
 </resources>

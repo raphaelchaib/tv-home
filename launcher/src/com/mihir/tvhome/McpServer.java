@@ -26,10 +26,14 @@ public final class McpServer {
     public interface Host {
         String statusJson();
         String appsJson();
+        String screenJson();
         boolean launch(String pkg);
         boolean media(String action);
         boolean volume(String action, int value);
         boolean input(String name);
+        boolean click(String query);
+        boolean global(String action);
+        boolean type(String text);
         void message(String text);
     }
 
@@ -218,6 +222,12 @@ public final class McpServer {
             list.put(tool("set_input", "Switch to an input by label (hdmi1, av, live tv...)",
                     pkgSchema("name")));
             list.put(tool("show_message", "Show a short message on the TV", pkgSchema("text")));
+            list.put(tool("read_screen", "Visible text/descriptions with bounds (needs accessibility)"));
+            list.put(tool("click_text", "Click the clickable element whose text contains the query",
+                    pkgSchema("text")));
+            list.put(tool("global_action", "Global navigation",
+                    actionSchemaArg("action", "back|home|recents|notifications")));
+            list.put(tool("type_text", "Set the text of the focused input field", pkgSchema("text")));
         } catch (Exception ignored) { }
         return list;
     }
@@ -251,9 +261,13 @@ public final class McpServer {
     }
 
     private JSONObject actionSchema(String action) {
+        return actionSchemaArg("action", action);
+    }
+
+    private JSONObject actionSchemaArg(String prop, String description) {
         try {
             JSONObject p = new JSONObject();
-            p.put("action", new JSONObject().put("type", "string").put("description", action));
+            p.put(prop, new JSONObject().put("type", "string").put("description", description));
             return p;
         } catch (Exception e) {
             return new JSONObject();
@@ -286,6 +300,14 @@ public final class McpServer {
                     host.message(args.optString("text"));
                     return "ok";
                 }
+                case "read_screen":
+                    return host.screenJson();
+                case "click_text":
+                    return host.click(args.optString("text")) ? "ok" : "error: not found";
+                case "global_action":
+                    return host.global(args.optString("action")) ? "ok" : "error: unknown action";
+                case "type_text":
+                    return host.type(args.optString("text")) ? "ok" : "error: no focused field";
                 default:
                     return "error: unknown tool " + name;
             }

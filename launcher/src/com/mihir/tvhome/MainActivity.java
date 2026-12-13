@@ -40,6 +40,7 @@ import android.media.tv.TvInputManager;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -159,6 +160,10 @@ public class MainActivity extends Activity {
     private long weatherFetchedAt;
     private boolean bingEnabled;
     private String bingDay;
+    private String photosFolder;
+    private final Map<Integer, String> keyMap = new HashMap<>();
+    private final Runnable weatherLoad = this::refreshWeather;
+    private final Runnable bingLoad = this::useBingWallpaper;
 
     // MCP server (AI control over the LAN), off unless the owner long-presses Settings.
     private McpServer mcp;
@@ -268,6 +273,13 @@ public class MainActivity extends Activity {
         dockPinned.addAll(readPinnedDock());
         weatherCity = getString(R.string.weather_city).trim();
         bingEnabled = getResources().getBoolean(R.bool.bing_wallpaper);
+        photosFolder = getString(R.string.photos_folder).trim();
+        for (String m : getResources().getStringArray(R.array.key_map)) {
+            int eq = m.indexOf('=');
+            if (eq <= 0) continue;
+            int code = KeyEvent.keyCodeFromString(m.substring(0, eq).trim());
+            if (code != KeyEvent.KEYCODE_UNKNOWN) keyMap.put(code, m.substring(eq + 1).trim());
+        }
         hidden.addAll(Arrays.asList(getResources().getStringArray(R.array.hidden_apps)));
         hidden.add(getPackageName());
         liveTvPkg = getString(R.string.live_tv_package);
@@ -307,13 +319,22 @@ public class MainActivity extends Activity {
         // Catch installs/removals that happened while another app was in front.
         refreshAppsIfChanged();
         // New photo on return if the current one has been up for the full interval.
-        if (bingEnabled) {
-            useBingWallpaper();
+        // Own photos win over Bing, which wins over the bundled rotation.
+        wallpapers = loadWallpaperList();
+        boolean ownPhotos = wallpapers.length > 0
+                && (wallpapers[0].startsWith("@") || wallpapers[0].startsWith("content://"));
+        if (ownPhotos) {
+            if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
+            else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
+        } else if (bingEnabled) {
+            handler.removeCallbacks(bingLoad);
+            handler.postDelayed(bingLoad, 1500); // let the first frames settle
         } else if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
         else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
         refreshNowPlaying();
         refreshDynamicRows();
-        refreshWeather();
+        handler.removeCallbacks(weatherLoad);
+        handler.postDelayed(weatherLoad, 2500);
     }
 
     @Override
@@ -383,9 +404,7 @@ public class MainActivity extends Activity {
         gridShade.setBackgroundColor(0xB3000000);
         gridShade.setAlpha(0f);
         root.addView(gridShade, new FrameLayout.LayoutParams(-1, -1));
-        try {
-            wallpapers = getAssets().list("wallpapers");
-        } catch (java.io.IOException ignored) { }
+        wallpapers = loadWallpaperList();
 
         glow = new View(this);
         root.addView(glow, new FrameLayout.LayoutParams(-1, -1));
@@ -1821,6 +1840,22 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> android.widget.Toast.makeText(MainActivity.this, text,
                     android.widget.Toast.LENGTH_LONG).show());
         }
+        @Override public String screenJson() {
+            TvAccessibilityService s = TvAccessibilityService.instance;
+            return s == null ? "[]" : s.observeJson();
+        }
+        @Override public boolean click(String query) {
+            TvAccessibilityService s = TvAccessibilityService.instance;
+            return s != null && s.clickText(query);
+        }
+        @Override public boolean global(String action) {
+            TvAccessibilityService s = TvAccessibilityService.instance;
+            return s != null && s.globalAction(action);
+        }
+        @Override public boolean type(String text) {
+            TvAccessibilityService s = TvAccessibilityService.instance;
+            return s != null && s.typeText(text);
+        }
     };
 
     private void toggleMcp() {
@@ -1888,20 +1923,22 @@ public class MainActivity extends Activity {
             JSONObject o = new JSONObject();
             o.put("time", new java.text.SimpleDateFormat("HH:mm", Locale.getDefault())
                     .format(new java.util.Date()));
-            String fg = null;
+            String lastPkg = null;
             UsageStatsManager usm = (UsageStatsManager) getSystemService(USAGE_STATS_SERVICE);
             long now = System.currentTimeMillis();
             if (usm != null) {
-                UsageEvents events = usm.queryEvents(now - 30000, now);
+                UsageEvents events = usm.queryEvents(now - 60000, now);
                 UsageEvents.Event ev = new UsageEvents.Event();
                 while (events.hasNextEvent()) {
                     events.getNextEvent(ev);
-                    if (ev.getEventType() == UsageEvents.Event.ACTIVITY_RESUMED
-                            && !getPackageName().equals(ev.getPackageName())) {
-                        fg = ev.getPackageName();
+                    if (ev.getEventType() == UsageEvents.Event.ACTIVITY_RESUMED) {
+                        lastPkg = ev.getPackageName();
                     }
                 }
             }
+            String fg = lastPkg == null
+                    ? (hasWindowFocus() ? "home" : null)
+                    : (getPackageName().equals(lastPkg) ? "home" : lastPkg);
             o.put("foreground", fg == null ? JSONObject.NULL : fg);
             MediaController c = activeController();
             if (c != null) {
@@ -2063,37 +2100,85 @@ public class MainActivity extends Activity {
         wallIndex = (wallIndex + 1) % wallpapers.length;
         getPreferences(MODE_PRIVATE).edit().putInt("wallpaper", wallIndex).apply();
         wallChangedAt = SystemClock.elapsedRealtime();
-        String name = "wallpapers/" + wallpapers[wallIndex];
+        final String entry = wallpapers[wallIndex];
         final int reqW = getResources().getDisplayMetrics().widthPixels;
-        final int reqH = getResources().getDisplayMetrics().heightPixels;
         new Thread(() -> {
-            Bitmap bm = null;
-            try {
-                // First pass reads only the dimensions so an oversized photo can be sampled down.
-                BitmapFactory.Options bounds = new BitmapFactory.Options();
-                bounds.inJustDecodeBounds = true;
-                try (java.io.InputStream in = getAssets().open(name)) {
-                    BitmapFactory.decodeStream(in, null, bounds);
-                }
-                int sample = 1;
-                while (bounds.outWidth / (sample * 2) >= reqW) sample *= 2;
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inPreferredConfig = Bitmap.Config.RGB_565;
-                o.inSampleSize = sample;
-                try (java.io.InputStream in = getAssets().open(name)) {
-                    bm = BitmapFactory.decodeStream(in, null, o);
-                }
-                // 1080p assets on a 720p surface: keep the aspect ratio but drop the extra pixels.
-                if (bm != null && bm.getWidth() > reqW * 3 / 2) {
-                    int nh = Math.max(1, Math.round(bm.getHeight() * (reqW / (float) bm.getWidth())));
-                    Bitmap scaled = Bitmap.createScaledBitmap(bm, reqW, nh, true);
-                    if (scaled != bm) { bm.recycle(); bm = scaled; }
-                }
-            } catch (java.io.IOException ignored) { }
-            Bitmap result = bm;
-            runOnUiThread(() -> showWallpaper(result));
+            final Bitmap bm = decodeWallpaper(entry, reqW);
+            runOnUiThread(() -> showWallpaper(bm));
         }).start();
         scheduleWallpaper(WALLPAPER_INTERVAL_MS);
+    }
+
+    /** MediaStore listing: direct File access to /sdcard/Pictures is blocked by scoped storage. */
+    private String[] loadWallpaperList() {
+        List<String> list = new ArrayList<>();
+        if (hasMediaPermission()) {
+            try {
+                android.net.Uri collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                String sel = android.provider.MediaStore.Images.Media.RELATIVE_PATH + " LIKE ?";
+                String[] args = { "Pictures/tvhome%" };
+                try (android.database.Cursor c = getContentResolver().query(collection,
+                        new String[]{ android.provider.MediaStore.Images.Media._ID }, sel, args,
+                        android.provider.MediaStore.Images.Media.DATE_ADDED + " ASC")) {
+                    if (c != null) {
+                        int idCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media._ID);
+                        while (c.moveToNext()) {
+                            list.add("content://media/external/images/media/" + c.getLong(idCol));
+                        }
+                    }
+                }
+            } catch (RuntimeException ignored) { }
+        }
+        if (list.isEmpty()) {
+            try {
+                list.addAll(Arrays.asList(getAssets().list("wallpapers")));
+            } catch (java.io.IOException ignored) { }
+        }
+        return list.toArray(new String[0]);
+    }
+
+    private boolean hasMediaPermission() {
+        String perm = Build.VERSION.SDK_INT >= 33
+                ? android.Manifest.permission.READ_MEDIA_IMAGES
+                : android.Manifest.permission.READ_EXTERNAL_STORAGE;
+        return checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private Bitmap decodeWallpaper(String entry, int reqW) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        openWallpaper(entry, bounds);
+        int sample = 1;
+        while (bounds.outWidth / (sample * 2) >= reqW) sample *= 2;
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inPreferredConfig = Bitmap.Config.RGB_565;
+        o.inSampleSize = sample;
+        Bitmap bm = openWallpaper(entry, o);
+        if (bm != null && bm.getWidth() > reqW * 3 / 2) {
+            int nh = Math.max(1, Math.round(bm.getHeight() * (reqW / (float) bm.getWidth())));
+            Bitmap scaled = Bitmap.createScaledBitmap(bm, reqW, nh, true);
+            if (scaled != bm) { bm.recycle(); bm = scaled; }
+        }
+        return bm;
+    }
+
+    /** One entry can be an asset name, a @file path or a content:// URI from MediaStore. */
+    private Bitmap openWallpaper(String entry, BitmapFactory.Options o) {
+        try {
+            if (entry.startsWith("content://")) {
+                try (java.io.InputStream in = getContentResolver().openInputStream(Uri.parse(entry))) {
+                    return in == null ? null : BitmapFactory.decodeStream(in, null, o);
+                }
+            }
+            if (entry.startsWith("@")) {
+                return BitmapFactory.decodeFile(entry.substring(1), o);
+            }
+            try (java.io.InputStream in = getAssets().open("wallpapers/" + entry)) {
+                return BitmapFactory.decodeStream(in, null, o);
+            }
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private void showWallpaper(Bitmap bm) {
@@ -2341,8 +2426,33 @@ public class MainActivity extends Activity {
         return Color.rgb((int) (Color.red(c) * f), (int) (Color.green(c) * f), (int) (Color.blue(c) * f));
     }
 
+    private boolean performKeyAction(String action) {
+        if (action == null) return false;
+        if (action.startsWith("app:")) {
+            openPackage(action.substring(4));
+            return true;
+        }
+        switch (action) {
+            case "inputs":
+                if (pills.size() > 1) { showInputs(pills.get(1)); return true; }
+                return false;
+            case "assist":
+                launchVoice();
+                return true;
+            case "home":
+                scroll.smoothScrollTo(0, 0);
+                if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();
+                return true;
+            default:
+                return false;
+        }
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        if (e.getAction() == KeyEvent.ACTION_UP && performKeyAction(keyMap.get(e.getKeyCode()))) {
+            return true;
+        }
         // Menu key on the remote opens the Inputs dropdown.
         if (e.getKeyCode() == KeyEvent.KEYCODE_MENU && e.getAction() == KeyEvent.ACTION_UP && !pills.isEmpty()) {
             showInputs(pills.get(0));
