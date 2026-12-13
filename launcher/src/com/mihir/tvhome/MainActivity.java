@@ -1287,12 +1287,18 @@ public class MainActivity extends Activity {
         boolean npButtonsOn = np && npButtons != null && npButtons.getVisibility() == View.VISIBLE;
         // Entering the now playing card lands on play/pause when the controls are available.
         int npEntryId = npButtonsOn ? npPlay.getId() : (np ? nowPlayingRow.getId() : View.NO_ID);
+        // Pills sit right above the now playing card; Down goes there first, then to the
+        // dock card that was focused before (or the middle one when nothing was).
+        int dockFallback = lastDockFocusId != View.NO_ID && findViewById(lastDockFocusId) != null
+                ? lastDockFocusId
+                : d > 0 ? dockCards.get(Math.min(d - 1, d / 2)).getId() : View.NO_ID;
+        int pillsDownId = np ? npEntryId : (dockFallback != View.NO_ID ? dockFallback : pills.get(0).getId());
         for (int i = 0; i < pills.size(); i++) {
             View p = pills.get(i);
             p.setNextFocusLeftId(i == 0 ? p.getId() : pills.get(i - 1).getId());
             p.setNextFocusRightId(i == pills.size() - 1 ? p.getId() : pills.get(i + 1).getId());
             p.setNextFocusUpId(p.getId());
-            p.setNextFocusDownId(d > 0 ? dockCards.get(Math.min(d - 1, d / 2)).getId() : p.getId());
+            p.setNextFocusDownId(pillsDownId);
         }
         int topId = pills.get(0).getId();
         for (int i = 0; i < d; i++) {
