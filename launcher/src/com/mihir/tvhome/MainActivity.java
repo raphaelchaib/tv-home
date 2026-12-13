@@ -2576,8 +2576,12 @@ public class MainActivity extends Activity {
     private void hideScreensaver() {
         handler.removeCallbacks(saverTick);
         if (screenSaver == null || screenSaver.getVisibility() != View.VISIBLE) return;
-        screenSaver.animate().alpha(0f).setDuration(300)
-                .withEndAction(() -> screenSaver.setVisibility(View.GONE)).start();
+        screenSaver.animate().alpha(0f).setDuration(300).withEndAction(() -> {
+            screenSaver.setVisibility(View.GONE);
+            // Drop the reference: otherwise the screensaver pins the photo it last showed while
+            // the wallpaper rotation has already moved on.
+            saverPhoto.setImageDrawable(null);
+        }).start();
     }
 
     private boolean screensaverVisible() {

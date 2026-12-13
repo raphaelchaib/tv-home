@@ -92,14 +92,17 @@ and `com.realsil.ota` (remote firmware), `com.realtek.tv` / `com.realtek.menu` (
 | Metric | Before (stock) | After |
 |---|---|---|
 | HOME activity | `launcherx` | `com.mihir.tvhome` |
-| Launcher PSS | ≈ 95 MB (sum of `dumpsys meminfo` categories) | **44 MB** |
-| Java heap | ≈ 8 MB | **3.1 MB** |
-| Frame p99 | 69–77 ms | **30 ms** |
+| Launcher PSS | ≈ 95 MB (sum of `dumpsys meminfo` categories) | **44 MB** at 1.0 / **53 MB** at 1.1 |
+| Java heap | ≈ 8 MB | **3.1 MB** (3.6 MB at 1.1) |
+| Frame p99 | 69–77 ms | **30 ms**; idle home renders **0 frames** |
 | Janky frames | 7.1 % | 5.9 % |
 | Cold start (process → resume) | — | **168–197 ms** |
 | Disabled packages | 1 (Netflix) | 13 |
 
-PSS is dominated by shared `.so` mappings (~20 MB); the app's own Java heap is small.
+PSS is dominated by shared `.so` mappings (~20 MB) and the bitmaps the UI keeps on purpose: the
+two wallpaper layers (~1.8 MB each, RGB_565), the cover backdrop and the now-playing art. The 1.0 →
+1.1 difference (44 → 53 MB) is exactly those features (photo of the day, cover backdrop, screensaver
+layer); the app's own Java heap grew by 0.5 MB. Nothing redraws while the home is idle.
 
 ## Remote control — diagnosis and fix
 
