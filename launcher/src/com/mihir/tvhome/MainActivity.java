@@ -22,6 +22,7 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -42,6 +43,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -157,7 +159,7 @@ public class MainActivity extends Activity {
     private NowPlayingBar npBar;
     private GradientDrawable npBg;
     private LinearLayout npButtons;
-    private TextView npPrev, npPlay, npNext;
+    private MediaIcon npPrev, npPlay, npNext;
     private CoverView cover;
     private MediaController npController;
     private String npPackage;
@@ -393,7 +395,9 @@ public class MainActivity extends Activity {
         npText.setOrientation(LinearLayout.VERTICAL);
         npTitle = text(16, "sans-serif-medium", Color.WHITE);
         npTitle.setSingleLine(true);
-        npTitle.setEllipsize(TextUtils.TruncateAt.END);
+        npTitle.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+        npTitle.setMarqueeRepeatLimit(-1);
+        npTitle.setSelected(true); // scrolls only when the title is wider than the card
         npArtist = text(12, "sans-serif", 0xB3FFFFFF);
         npArtist.setSingleLine(true);
         npArtist.setEllipsize(TextUtils.TruncateAt.END);
@@ -412,12 +416,12 @@ public class MainActivity extends Activity {
         npButtons.setOrientation(LinearLayout.HORIZONTAL);
         npButtons.setGravity(Gravity.CENTER_VERTICAL);
         npButtons.setVisibility(View.GONE);
-        npPrev = npButton("⏮", 0);
-        npPlay = npButton("⏸", 1);
-        npNext = npButton("⏭", 2);
-        for (TextView b : new TextView[]{npPrev, npPlay, npNext}) {
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, dp(28));
-            blp.leftMargin = dp(6);
+        npPrev = npButton(MediaIcon.PREV, 0);
+        npPlay = npButton(MediaIcon.PLAY, 1);
+        npNext = npButton(MediaIcon.NEXT, 2);
+        for (MediaIcon b : new MediaIcon[]{npPrev, npPlay, npNext}) {
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(40), dp(30));
+            blp.leftMargin = dp(4);
             npButtons.addView(b, blp);
         }
         LinearLayout.LayoutParams npbLp = new LinearLayout.LayoutParams(-2, -2);
@@ -1159,7 +1163,8 @@ public class MainActivity extends Activity {
         TextView label = text(11, "sans-serif-medium", Color.WHITE);
         label.setText(w.title);
         label.setSingleLine(true);
-        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+        label.setMarqueeRepeatLimit(-1);
         label.setGravity(Gravity.CENTER);
         labels.addView(label, new LinearLayout.LayoutParams(-1, -2));
         if (w.sub != null && !w.sub.isEmpty()) {
@@ -1181,6 +1186,7 @@ public class MainActivity extends Activity {
                     .setInterpolator(has ? new OvershootInterpolator(1.8f) : new DecelerateInterpolator())
                     .setDuration(has ? 320 : 200).start();
             shine.animate().alpha(has ? 1f : 0f).setDuration(160).start();
+            label.setSelected(has); // marquee the full title while the card is focused
             if (!has) return;
             lastFocusedId = v.getId();
             fadeGlow(0.35f);
@@ -1243,7 +1249,7 @@ public class MainActivity extends Activity {
                 npPlay.setNextFocusRightId(npNext.getId());
                 npNext.setNextFocusLeftId(npPlay.getId());
                 npNext.setNextFocusRightId(npNext.getId());
-                for (TextView b : new TextView[]{npPrev, npPlay, npNext}) {
+                for (View b : new View[]{npPrev, npPlay, npNext}) {
                     b.setNextFocusUpId(topId);
                     b.setNextFocusDownId(downId);
                 }
@@ -1511,7 +1517,7 @@ public class MainActivity extends Activity {
         npDuration = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
         boolean playing = ps != null && ps.getState() == PlaybackState.STATE_PLAYING;
         npButtons.setVisibility(View.VISIBLE);
-        npPlay.setText(playing ? "⏸" : "▶");
+        npPlay.setKind(playing ? MediaIcon.PLAYING : MediaIcon.PLAY);
         if (playing && art != null) {
             cover.setCover(art);
             cover.setVisibility(View.VISIBLE);
@@ -1741,23 +1747,17 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- helpers
 
-    /** Small pill button for the now-playing card's transport controls. */
-    private TextView npButton(String label, int which) {
-        TextView b = text(10, "sans-serif-medium", 0xE6FFFFFF);
-        b.setText(label);
-        b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(9), 0, dp(9), 0);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+    /** Flat vector button for the now-playing card's transport controls. */
+    private MediaIcon npButton(int kind, int which) {
+        MediaIcon b = new MediaIcon(this, kind);
         b.setFocusable(true);
+        b.setClickable(true);
         b.setId(View.generateViewId());
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(14));
-        bg.setColor(0x33FFFFFF);
-        b.setBackground(bg);
         b.setOnClickListener(v -> transport(which));
         b.setOnFocusChangeListener((v, has) -> {
-            bg.setColor(has ? 0xF2FFFFFF : 0x33FFFFFF);
-            b.setTextColor(has ? 0xFF111111 : 0xE6FFFFFF);
+            b.setActive(has);
+            v.animate().scaleX(has ? 1.16f : 1f).scaleY(has ? 1.16f : 1f)
+                    .setDuration(140).start();
         });
         return b;
     }
@@ -1858,12 +1858,83 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
+    /** Flat vector transport icons; the emoji glyphs render in colour (yellow pause) on this TV. */
+    static final class MediaIcon extends View {
+        static final int PREV = 0, PLAY = 1, PLAYING = 2, NEXT = 3;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int kind;
+        MediaIcon(Context c, int kind) {
+            super(c);
+            this.kind = kind;
+            p.setColor(0xB3FFFFFF);
+        }
+        void setKind(int k) { kind = k; invalidate(); }
+        void setActive(boolean active) {
+            p.setColor(active ? 0xFFFFFFFF : 0xB3FFFFFF);
+            invalidate();
+        }
+        @Override protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            float s = Math.min(w, h) * 0.5f;
+            float cx = w / 2f, cy = h / 2f;
+            Path path = new Path();
+            switch (kind) {
+                case PREV:
+                    triangle(path, cx - s * 0.45f, cy, s * 0.55f, true);
+                    triangle(path, cx + s * 0.35f, cy, s * 0.55f, true);
+                    break;
+                case NEXT:
+                    triangle(path, cx - s * 0.35f, cy, s * 0.55f, false);
+                    triangle(path, cx + s * 0.45f, cy, s * 0.55f, false);
+                    break;
+                case PLAYING:
+                    float bw = s * 0.22f, gap = s * 0.14f;
+                    path.addRect(cx - gap - bw, cy - s * 0.62f, cx - gap, cy + s * 0.62f, Path.Direction.CW);
+                    path.addRect(cx + gap, cy - s * 0.62f, cx + gap + bw, cy + s * 0.62f, Path.Direction.CW);
+                    break;
+                default:
+                    triangle(path, cx - s * 0.28f, cy, s * 0.66f, false);
+                    break;
+            }
+            c.drawPath(path, p);
+        }
+        private static void triangle(Path path, float cx, float cy, float r, boolean left) {
+            if (left) {
+                path.moveTo(cx + r * 0.55f, cy - r);
+                path.lineTo(cx + r * 0.55f, cy + r);
+                path.lineTo(cx - r * 0.55f, cy);
+            } else {
+                path.moveTo(cx - r * 0.55f, cy - r);
+                path.lineTo(cx - r * 0.55f, cy + r);
+                path.lineTo(cx + r * 0.55f, cy);
+            }
+            path.close();
+        }
+    }
+
     /** Backdrop while media plays: cover art pinned left at full height, fading into the dark right. */
     static final class CoverView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
         private Bitmap bmp;
         CoverView(Context c) { super(c); }
-        void setCover(Bitmap b) { bmp = b; invalidate(); }
+        void setCover(Bitmap b) { bmp = soften(b); invalidate(); }
+
+        /**
+         * Session art is often 300x300 and would be upscaled 2.4x at 720p, which reads as a blurry
+         * upscale. Downscaling first turns it into a smooth ambient wash instead (Spotify/Apple
+         * style); the sharp copy stays on the card.
+         */
+        private static Bitmap soften(Bitmap src) {
+            if (src == null) return null;
+            try {
+                int w = Math.max(1, src.getWidth() / 4);
+                int h = Math.max(1, src.getHeight() / 4);
+                return Bitmap.createScaledBitmap(src, w, h, true);
+            } catch (RuntimeException e) {
+                return src;
+            }
+        }
+
         @Override protected void onDraw(Canvas c) {
             c.drawColor(0xFF0A0A0A);
             if (bmp == null || bmp.isRecycled() || getWidth() <= 0 || getHeight() <= 0) return;
