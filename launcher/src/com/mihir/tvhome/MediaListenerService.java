@@ -123,7 +123,9 @@ public class MediaListenerService extends NotificationListenerService {
             if (pos < 5000) return; // barely started
             if (duration > 0 && pos > duration - 5000) return; // finished
             CharSequence sub = md.getDescription().getSubtitle();
-            if (sub == null) sub = md.getString(MediaMetadata.METADATA_KEY_ARTIST);
+            if (sub == null || sub.length() == 0) sub = md.getString(MediaMetadata.METADATA_KEY_ARTIST);
+            if (sub == null || sub.length() == 0) sub = md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
+            if (sub == null || sub.length() == 0) sub = md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
             String art = saveArt(md, c.getPackageName() + "|" + title);
             upsert(c.getPackageName(), title.toString(), sub == null ? "" : sub.toString(), pos, duration, art);
         } catch (RuntimeException ignored) { }
@@ -156,26 +158,35 @@ public class MediaListenerService extends NotificationListenerService {
 
     private void upsert(String pkg, String title, String sub, long pos, long duration, String art) {
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
-        JSONArray next = new JSONArray();
         try {
+            JSONArray old = new JSONArray(sp.getString(KEY, "[]"));
+            String prevSub = null, prevArt = null;
+            JSONArray rest = new JSONArray();
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject o = old.getJSONObject(i);
+                if (pkg.equals(o.optString("pkg")) && title.equals(o.optString("title"))) {
+                    prevSub = o.optString("sub");
+                    prevArt = o.optString("art");
+                } else if (rest.length() < MAX_ITEMS - 1) {
+                    rest.put(o);
+                }
+            }
+            // A later sample may drop the subtitle/art; keep what we already knew.
+            if ((sub == null || sub.isEmpty()) && prevSub != null) sub = prevSub;
+            if ((art == null || art.isEmpty()) && prevArt != null) art = prevArt;
+
+            JSONArray next = new JSONArray();
             JSONObject item = new JSONObject();
             item.put("pkg", pkg);
             item.put("title", title);
-            item.put("sub", sub);
+            item.put("sub", sub == null ? "" : sub);
             item.put("pos", pos);
             item.put("dur", duration);
             item.put("art", art == null ? "" : art);
             item.put("ts", System.currentTimeMillis());
             next.put(item);
-            JSONArray old = new JSONArray(sp.getString(KEY, "[]"));
-            for (int i = 0; i < old.length() && next.length() < MAX_ITEMS; i++) {
-                JSONObject o = old.getJSONObject(i);
-                if (pkg.equals(o.optString("pkg")) && title.equals(o.optString("title"))) continue;
-                next.put(o);
-            }
-        } catch (Exception ignored) {
-            return;
-        }
-        sp.edit().putString(KEY, next.toString()).apply();
+            for (int i = 0; i < rest.length(); i++) next.put(rest.getJSONObject(i));
+            sp.edit().putString(KEY, next.toString()).apply();
+        } catch (Exception ignored) { }
     }
 }

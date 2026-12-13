@@ -93,7 +93,7 @@ public class MainActivity extends Activity {
 
     /** One Watch Next entry: a title the user stopped part-way through. */
     static final class WatchItem {
-        String title, pkg, intentUri, artFile;
+        String title, pkg, intentUri, artFile, sub;
         long positionMs, durationMs, engagedAt;
         App app;
     }
@@ -600,6 +600,7 @@ public class MainActivity extends Activity {
                 w.durationMs = o.optLong("dur");
                 w.engagedAt = o.optLong("ts");
                 w.artFile = o.optString("art");
+                w.sub = o.optString("sub");
                 if (w.title.isEmpty() || w.pkg.isEmpty()) continue;
                 w.app = apps.get(w.pkg);
                 all.add(w);
@@ -987,12 +988,25 @@ public class MainActivity extends Activity {
 
         box.addView(card, new LinearLayout.LayoutParams(-1, -2));
 
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
         TextView label = text(11, "sans-serif-medium", Color.WHITE);
         label.setText(w.title);
         label.setSingleLine(true);
         label.setEllipsize(TextUtils.TruncateAt.END);
         label.setGravity(Gravity.CENTER);
-        box.addView(label, llp(-1, dp(18), 0, dp(8), 0, 0));
+        labels.addView(label, new LinearLayout.LayoutParams(-1, -2));
+        if (w.sub != null && !w.sub.isEmpty()) {
+            TextView sub = text(10, "sans-serif", 0xB3FFFFFF);
+            sub.setText(w.sub);
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            sub.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+            slp.topMargin = dp(1);
+            labels.addView(sub, slp);
+        }
+        box.addView(labels, llp(-1, -2, 0, dp(8), 0, 0));
 
         card.setOnClickListener(v -> openWatch(w));
         card.setOnFocusChangeListener((v, has) -> {
