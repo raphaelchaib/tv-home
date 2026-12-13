@@ -413,7 +413,7 @@ public class MainActivity extends Activity {
         npBg.setColors(new int[]{0xE61C1C1E, 0xF2000000});
         npBg.setStroke(dp(1), 0x26FFFFFF);
         nowPlayingRow.setBackground(npBg);
-        nowPlayingRow.setPadding(dp(12), dp(12), dp(16), dp(12));
+        nowPlayingRow.setPadding(dp(10), dp(10), dp(12), dp(10));
         nowPlayingRow.setElevation(dp(12));
         nowPlayingRow.setVisibility(View.GONE);
         nowPlayingRow.setId(View.generateViewId());
@@ -426,7 +426,7 @@ public class MainActivity extends Activity {
             v.animate().scaleX(has ? 1.04f : 1f).scaleY(has ? 1.04f : 1f).setDuration(180).start();
         });
 
-        int artSize = dp(96);
+        int artSize = dp(72);
         FrameLayout artBox = new FrameLayout(this);
         npArt = new ImageView(this);
         npArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -447,23 +447,23 @@ public class MainActivity extends Activity {
 
         LinearLayout npText = new LinearLayout(this);
         npText.setOrientation(LinearLayout.VERTICAL);
-        npTitle = text(16, "sans-serif-medium", Color.WHITE);
+        npTitle = text(13, "sans-serif-medium", Color.WHITE);
         npTitle.setSingleLine(true);
         npTitle.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         npTitle.setMarqueeRepeatLimit(-1);
         npTitle.setSelected(true); // scrolls only when the title is wider than the card
-        npArtist = text(12, "sans-serif", 0xB3FFFFFF);
+        npArtist = text(10, "sans-serif", 0xB3FFFFFF);
         npArtist.setSingleLine(true);
         npArtist.setEllipsize(TextUtils.TruncateAt.END);
         npBar = new NowPlayingBar(this);
-        int npWidth = dp(225);
+        int npWidth = dp(170);
         npText.addView(npTitle, new LinearLayout.LayoutParams(npWidth, -2));
         npText.addView(npArtist, new LinearLayout.LayoutParams(npWidth, -2));
-        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(npWidth, dp(6));
-        barLp.topMargin = dp(10);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(npWidth, dp(4));
+        barLp.topMargin = dp(6);
         npText.addView(npBar, barLp);
         LinearLayout.LayoutParams npTextLp = new LinearLayout.LayoutParams(-2, -2);
-        npTextLp.leftMargin = dp(16);
+        npTextLp.leftMargin = dp(12);
         nowPlayingRow.addView(npText, npTextLp);
 
         npButtons = new LinearLayout(this);
@@ -474,7 +474,7 @@ public class MainActivity extends Activity {
         npPlay = npButton(MediaIcon.PLAY, 1);
         npNext = npButton(MediaIcon.NEXT, 2);
         for (MediaIcon b : new MediaIcon[]{npPrev, npPlay, npNext}) {
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(40), dp(30));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(34), dp(26));
             blp.leftMargin = dp(4);
             npButtons.addView(b, blp);
         }
