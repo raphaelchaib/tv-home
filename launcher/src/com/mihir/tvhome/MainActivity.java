@@ -171,6 +171,34 @@ public class MainActivity extends Activity {
     private LinearLayout npButtons;
     private MediaIcon npPrev, npPlay, npNext;
     private CoverView cover;
+    private Bitmap coverBitmap;
+    private boolean coverWanted;
+    private static final long COVER_DELAY_MS = 400;
+    private static final long COVER_FADE_MS = 700;
+    /** Debounced show/hide so a quick pause/play does not flash the backdrop. */
+    private final Runnable coverSync = () -> {
+        if (cover == null) return;
+        if (coverWanted) {
+            if (coverBitmap == null) return;
+            cover.setCover(coverBitmap);
+            if (cover.getVisibility() != View.VISIBLE) {
+                cover.setAlpha(0f);
+                cover.setVisibility(View.VISIBLE);
+            }
+            cover.animate().alpha(1f).setDuration(COVER_FADE_MS).start();
+        } else if (cover.getVisibility() == View.VISIBLE) {
+            cover.animate().alpha(0f).setDuration(COVER_FADE_MS).withEndAction(() -> {
+                if (!coverWanted) cover.setVisibility(View.GONE);
+            }).start();
+        }
+    };
+
+    private void requestCover(boolean show, Bitmap bm) {
+        coverWanted = show;
+        if (bm != null) coverBitmap = bm;
+        handler.removeCallbacks(coverSync);
+        handler.postDelayed(coverSync, COVER_DELAY_MS);
+    }
     private MediaController npController;
     private String npPackage;
     private long npDuration, npPosition;
@@ -268,6 +296,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         unregisterReceiver(packages);
         stopNowPlaying();
+        handler.removeCallbacks(coverSync);
         io.shutdownNow();
         artPool.shutdownNow();
         super.onDestroy();
@@ -1488,7 +1517,7 @@ public class MainActivity extends Activity {
         npPlaying = false;
         tickNowPlaying();
         npButtons.setVisibility(View.GONE);
-        cover.setVisibility(View.GONE);
+        requestCover(false, null);
         nowPlayingRow.setVisibility(View.VISIBLE);
         wireFocus();
         if (getCurrentFocus() == null) nowPlayingRow.requestFocus();
@@ -1539,10 +1568,9 @@ public class MainActivity extends Activity {
         npButtons.setVisibility(View.VISIBLE);
         npPlay.setKind(playing ? MediaIcon.PLAYING : MediaIcon.PLAY);
         if (playing && art != null) {
-            cover.setCover(art);
-            cover.setVisibility(View.VISIBLE);
+            requestCover(true, art);
         } else {
-            cover.setVisibility(View.GONE);
+            requestCover(false, null);
         }
         // The session sometimes points at a much larger copy than the inline bitmap (Spotify does).
         if (artUri != null && (artUri.startsWith("http://") || artUri.startsWith("https://"))) {
@@ -1603,10 +1631,7 @@ public class MainActivity extends Activity {
 
     private void applyRemoteArt(Bitmap bm) {
         npArt.setImageBitmap(bm);
-        if (npPlaying) {
-            cover.setCover(bm);
-            cover.setVisibility(View.VISIBLE);
-        }
+        if (npPlaying) requestCover(true, bm);
     }
 
     private void tickNowPlaying() {        if (npBar == null) return;
@@ -1621,7 +1646,7 @@ public class MainActivity extends Activity {
     private void hideNowPlaying() {
         handler.removeCallbacks(npTick);
         if (nowPlayingRow != null) nowPlayingRow.setVisibility(View.GONE);
-        if (cover != null) cover.setVisibility(View.GONE);
+        requestCover(false, null);
         wireFocus();
     }
 
