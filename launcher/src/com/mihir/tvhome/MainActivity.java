@@ -1136,6 +1136,11 @@ public class MainActivity extends Activity {
                 // Remember where we came from so Down from the now-playing card returns here.
                 lastDockFocusId = v.getId();
                 if (nowPlayingRow != null) nowPlayingRow.setNextFocusDownId(v.getId());
+                if (npPrev != null) {
+                    npPrev.setNextFocusDownId(v.getId());
+                    npPlay.setNextFocusDownId(v.getId());
+                    npNext.setNextFocusDownId(v.getId());
+                }
                 title.setText(app.label);
                 title.animate().alpha(1f).setDuration(200).start();
                 animateGlow(app.color);
@@ -1355,22 +1360,9 @@ public class MainActivity extends Activity {
     private void scrollToRow(View tileBox) {
         int y = 0;
         for (View v = tileBox; v != null && v != content; v = (View) v.getParent()) y += v.getTop();
-        int screenH = getResources().getDisplayMetrics().heightPixels;
-        View rowParent = (View) tileBox.getParent();
-        boolean sectionRow = rowParent == recentRow || rowParent == progressList;
-        // First grid row keeps the original feel: slide the dock band up to the top edge.
-        boolean firstGridRow = rowParent != null && rowParent.getParent() == grid
-                && grid.indexOfChild(rowParent) == 0;
-        int target;
-        if (firstGridRow) {
-            View band = (View) dockRow.getParent();
-            target = hero.getTop() + band.getTop() + dockRow.getTop() - dp(22);
-        } else if (sectionRow) {
-            // Pin the focused section by its heading so the label is never half-cut at the top.
-            target = y - dp(50);
-        } else {
-            target = y - (int) (screenH * 0.42f);
-        }
+        // One rule for every row: pin it near the top, so repeated Down always scrolls forward
+        // (the old "first grid row shows the dock" case made the view jump back up).
+        int target = y - dp(50);
         int max = Math.max(0, content.getHeight() - scroll.getHeight());
         scroll.smoothScrollTo(0, Math.max(0, Math.min(target, max)));
     }
@@ -1528,7 +1520,7 @@ public class MainActivity extends Activity {
             try { npArt.setImageDrawable(getPackageManager().getApplicationIcon(w.pkg)); }
             catch (PackageManager.NameNotFoundException e) { npArt.setImageDrawable(null); }
         }
-        boolean focused = nowPlayingRow.isFocused(); // isFocused: a child button must not light the card ring
+        boolean focused = nowPlayingRow.hasFocus(); // ring while the widget or one of its controls has focus
         npBg.setColors(new int[]{withAlpha(artTint(bm), 0.92f), 0xF2000000});
         npBg.setStroke(dp(focused ? 2 : 1), focused ? 0xFFFFFFFF : 0x26FFFFFF);
         nowPlayingRow.setBackground(npBg);
@@ -1575,7 +1567,7 @@ public class MainActivity extends Activity {
         if (artUri == null) artUri = md.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI);
         npArtUri = artUri;
         // Tint the card with a dark version of the cover so the art and the card feel like one piece.
-        boolean focused = nowPlayingRow.isFocused(); // isFocused: a child button must not light the card ring
+        boolean focused = nowPlayingRow.hasFocus(); // ring while the widget or one of its controls has focus
         npBg.setColors(new int[]{withAlpha(artTint(art), 0.92f), 0xF2000000});
         npBg.setStroke(dp(focused ? 2 : 1), focused ? 0xFFFFFFFF : 0x26FFFFFF);
         nowPlayingRow.setBackground(npBg);
@@ -1863,11 +1855,18 @@ public class MainActivity extends Activity {
         MediaIcon b = new MediaIcon(this, kind);
         b.setFocusable(true);
         b.setClickable(true);
+        b.setDefaultFocusHighlightEnabled(false);
         b.setId(View.generateViewId());
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(13));
+        bg.setColor(0x00000000);
+        b.setBackground(bg);
         b.setOnClickListener(v -> transport(which));
         b.setOnFocusChangeListener((v, has) -> {
+            // Focused control: white pill, black icon.
+            bg.setColor(has ? 0xFFFFFFFF : 0x00000000);
             b.setActive(has);
-            v.animate().scaleX(has ? 1.16f : 1f).scaleY(has ? 1.16f : 1f)
+            v.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f)
                     .setDuration(140).start();
         });
         return b;
@@ -1981,7 +1980,7 @@ public class MainActivity extends Activity {
         }
         void setKind(int k) { kind = k; invalidate(); }
         void setActive(boolean active) {
-            p.setColor(active ? 0xFFFFFFFF : 0xB3FFFFFF);
+            p.setColor(active ? 0xFF111111 : 0xB3FFFFFF);
             invalidate();
         }
         @Override protected void onDraw(Canvas c) {
