@@ -97,10 +97,20 @@ public class MainActivity extends Activity {
         String title, pkg, intentUri, artFile, sub;
         long positionMs, durationMs, engagedAt;
         App app;
+        Bitmap thumb;
     }
 
     private final Map<String, Integer> colorCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, App> appByPkg = new HashMap<>();
+    private String lastDynamicSig = "";
+
+    /** Small LRU of decoded continue-watching thumbnails (worker thread only). */
+    private final Map<String, Bitmap> thumbCache =
+            new LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> e) {
+                    return size() > 8;
+                }
+            };
     private final List<View> dockCards = new ArrayList<>();
     private final List<View> gridCards = new ArrayList<>();
     private final List<View> recentCards = new ArrayList<>();
@@ -151,7 +161,7 @@ public class MainActivity extends Activity {
         @Override public void run() {
             if (nowPlayingRow == null || nowPlayingRow.getVisibility() != View.VISIBLE) return;
             tickNowPlaying();
-            handler.postDelayed(this, 1000);
+            handler.postDelayed(this, 2000);
         }
     };
     private final MediaController.Callback npCallback = new MediaController.Callback() {
@@ -298,6 +308,9 @@ public class MainActivity extends Activity {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setFillViewport(true);
+        // The glow is a full-screen radial gradient; stop compositing it once the grid is in view.
+        scroll.setOnScrollChangeListener((v, sx, sy, ox, oy) ->
+                glow.setVisibility(sy > dp(240) ? View.GONE : View.VISIBLE));
         root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
 
         content = new LinearLayout(this);
@@ -616,6 +629,7 @@ public class MainActivity extends Activity {
                 w.sub = o.optString("sub");
                 if (w.title.isEmpty() || w.pkg.isEmpty()) continue;
                 w.app = apps.get(w.pkg);
+                w.thumb = loadThumb(w.artFile);
                 all.add(w);
             }
         } catch (Exception ignored) { }
@@ -677,6 +691,24 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    /** Worker thread: decode a thumbnail once at card size, in 565, and keep the last few. */
+    private Bitmap loadThumb(String file) {
+        if (file == null || file.isEmpty()) return null;
+        synchronized (thumbCache) {
+            Bitmap cached = thumbCache.get(file);
+            if (cached != null && !cached.isRecycled()) return cached;
+        }
+        Bitmap bm = null;
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inPreferredConfig = Bitmap.Config.RGB_565;
+            o.inSampleSize = 2; // files are stored at 640px wide; a 226px card does not need more
+            bm = BitmapFactory.decodeFile(new java.io.File(getFilesDir(), file).getAbsolutePath(), o);
+        } catch (RuntimeException ignored) { }
+        if (bm != null) synchronized (thumbCache) { thumbCache.put(file, bm); }
+        return bm;
+    }
+
     /** Worker thread: recently used launcher apps, newest first. */
     private List<App> computeRecent(Map<String, App> apps) {
         List<App> out = new ArrayList<>();
@@ -718,8 +750,24 @@ public class MainActivity extends Activity {
         Drawable banner = a.info.loadBanner(pm);
         if (banner == null) banner = a.info.applicationInfo.loadBanner(pm);
         a.isBanner = banner != null;
-        a.art = banner != null ? banner : a.info.loadIcon(pm);
+        a.art = banner != null ? shrink(banner) : a.info.loadIcon(pm);
         a.color = sampleColor(a.pkg, a.art);
+    }
+
+    /** Banners come at full panel size (1280x720); the cards are ~226px wide. Keep the memory. */
+    private Drawable shrink(Drawable d) {
+        try {
+            Bitmap bm = null;
+            if (d instanceof android.graphics.drawable.BitmapDrawable) {
+                bm = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+            }
+            if (bm != null && bm.getWidth() > 384) {
+                int h = Math.max(1, bm.getHeight() * 384 / bm.getWidth());
+                Bitmap small = Bitmap.createScaledBitmap(bm, 384, h, true);
+                return new android.graphics.drawable.BitmapDrawable(getResources(), small);
+            }
+        } catch (RuntimeException ignored) { }
+        return d;
     }
 
     /** UI thread: attach the resolved apps and restore focus. */
@@ -774,6 +822,7 @@ public class MainActivity extends Activity {
         View last = lastFocusedId == View.NO_ID ? null : findViewById(lastFocusedId);
         if (last != null) last.requestFocus();
         else if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();
+        lastDynamicSig = dynamicSignature(set.recent, set.watch);
         if (entrancePending) { entrancePending = false; playEntrance(); }
     }
 
@@ -826,14 +875,28 @@ public class MainActivity extends Activity {
         io.execute(() -> {
             final List<App> recent = computeRecent(snapshot);
             final List<WatchItem> watch = computeProgress(snapshot);
+            final String sig = dynamicSignature(recent, watch);
             runOnUiThread(() -> {
                 if (gen != buildGeneration || isDestroyed()) return;
+                if (sig.equals(lastDynamicSig)) return; // nothing changed: keep the views
+                lastDynamicSig = sig;
                 applyRecent(recent);
                 applyWatch(watch);
                 wireFocus();
                 if (getCurrentFocus() == null && !dockCards.isEmpty()) dockCards.get(0).requestFocus();
             });
         });
+    }
+
+    private static String dynamicSignature(List<App> recent, List<WatchItem> watch) {
+        StringBuilder sb = new StringBuilder();
+        for (App a : recent) sb.append(a.pkg).append(';');
+        sb.append('|');
+        for (WatchItem w : watch) {
+            sb.append(w.pkg).append(':').append(w.title).append(':')
+                    .append(w.positionMs / 1000).append(';');
+        }
+        return sb.toString();
     }
 
     /** A 16:9 card with the app's banner; the name shows under it while focused. */
@@ -946,17 +1009,11 @@ public class MainActivity extends Activity {
         bg.setColor(w.app != null && w.app.isBanner ? 0xFF1C1C1E : darken(base, 0.45f));
         card.setBackground(bg);
 
-        if (w.artFile != null && !w.artFile.isEmpty()) {
-            Bitmap thumb = null;
-            try {
-                thumb = BitmapFactory.decodeFile(new java.io.File(getFilesDir(), w.artFile).getAbsolutePath());
-            } catch (RuntimeException ignored) { }
-            if (thumb != null) {
-                ImageView img = new ImageView(this);
-                img.setImageBitmap(thumb);
-                img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                card.addView(img, new FrameLayout.LayoutParams(-1, -1));
-            }
+        if (w.thumb != null) {
+            ImageView img = new ImageView(this);
+            img.setImageBitmap(w.thumb);
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            card.addView(img, new FrameLayout.LayoutParams(-1, -1));
         } else if (w.app != null && w.app.art != null) {
             ImageView img = new ImageView(this);
             img.setImageDrawable(w.app.art);
@@ -1336,7 +1393,7 @@ public class MainActivity extends Activity {
         wireFocus();
         tickNowPlaying();
         handler.removeCallbacks(npTick);
-        handler.postDelayed(npTick, 1000);
+        handler.postDelayed(npTick, 2000);
     }
 
     /** Dark, muted tint of the cover, used as the card background. */
