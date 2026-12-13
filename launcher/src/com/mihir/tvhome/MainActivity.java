@@ -194,6 +194,18 @@ public class MainActivity extends Activity {
     };
 
     private void requestCover(boolean show, Bitmap bm) {
+        boolean visible = cover != null
+                && cover.getVisibility() == View.VISIBLE
+                && cover.getAlpha() > 0.01f;
+        if (show && bm != null && visible) {
+            // Same playback session, new track: swap the art at once, no delay.
+            coverWanted = true;
+            coverBitmap = bm;
+            handler.removeCallbacks(coverSync);
+            cover.setCover(bm);
+            cover.setAlpha(1f);
+            return;
+        }
         coverWanted = show;
         if (bm != null) coverBitmap = bm;
         handler.removeCallbacks(coverSync);
