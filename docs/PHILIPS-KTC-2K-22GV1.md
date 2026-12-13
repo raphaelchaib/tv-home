@@ -131,8 +131,14 @@ for **video** apps, and `computeProgress()` merges that with any Watch Next rows
   right; the sharpest bitmap available (CDN art when declared). Show: 400 ms delay + 700 ms fade;
   hide: 1.2 s delay + 700 ms fade (tolerates buffering between tracks); **track changes swap the art
   instantly** while the backdrop is visible. `BUFFERING` counts as playing.
-- **Header**: greeting, clock, date; pills for **voice** (Assistant), **Inputs**, **Wi-Fi** (SSID),
-  **Settings**.
+- **Header**: greeting, clock, date, **weather** (Open-Meteo, no key: current temperature plus
+  today's high/low, `weather_city` in `config.xml`); pills for **voice** (Assistant), **Inputs**,
+  **Wi-Fi** (SSID), **Settings**.
+- **Photo of the day**: optional (`bing_wallpaper` in `config.xml`), cached per date, falls back to
+  the bundled photos when offline.
+- **AI control (MCP)**: `:8765`, off by default; long-press Settings to enable and show a 6-digit
+  pairing code. Tools: `get_status`, `list_apps`, `launch_app`, `media`, `volume`, `set_input`,
+  `show_message`. See [MCP.md](MCP.md).
 - **Dock**: up to **8** apps, tiles capped at 150 dp (four apps no longer stretch into a tall row),
   no background band, **left-aligned with the title**. Apps persisted on the device; **long-press a
   tile** to pin/unpin, open app info, or open (a 9th app shows a toast). Apps declared in
@@ -230,3 +236,27 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
 - **Verified at source**: n/a.
 - **Open / next step**: with no remembered dock card yet (fresh start), Down still falls back to the
   middle dock card.
+
+### [2026-12-13] Weather, photo of the day, and AI control over MCP
+
+- **Outcome**: done — implemented and validated locally (curl from another machine).
+- **Decisions**:
+  - Weather from Open-Meteo (no key) under the clock; Bing's daily photo as an opt-in wallpaper.
+  - MCP server implemented in the launcher itself (plain `ServerSocket` + JSON-RPC), not a relay:
+    the TV keeps control, no cloud, no extra app.
+  - Pairing by a short-lived 6-digit code shown on the TV, exchanged for a bearer token.
+  - Tools limited to what the launcher can do itself: no shell, no arbitrary intents.
+- **Learnings (portable)**: yes
+  - A plain `ServerSocket` + `org.json` is enough for a minimal MCP endpoint; `Accept:
+    text/event-stream` is not required if the client accepts JSON responses.
+  - The pairing code must be shown **on the TV** and expire quickly; a static token in the app is a
+    permanent key in a shared network.
+  - `set_input` can only open a passthrough input the TV already reports — there is no public
+    "tune" API.
+- **Gotchas**: `org.json` throws checked `JSONException` from `put`, so the tool descriptor builder
+  needs a try/catch; a missing paren surfaced as "')' expected" far from the cause.
+- **Evidence**: `initialize`, `tools/list` (7 tools), `get_status` (Spotify title/state/volume) and
+  `show_message` (toast on screen) answered from the Mac; a request without the token returned 401.
+- **Verified at source**: Open-Meteo and Bing endpoints called live on 2026-12-13 (no key required).
+- **Open / next step**: the server lives in the launcher activity, so it stops if the launcher process
+  dies; move it to a foreground service if that becomes a problem.

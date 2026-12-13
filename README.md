@@ -52,6 +52,7 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 | Path | What it is |
 |---|---|
 | [docs/REPLICATE.md](docs/REPLICATE.md) | Step-by-step playbook to set up another Android TV the same way, plus 20 traps that cost us time |
+| [docs/MCP.md](docs/MCP.md) | AI control: pairing, bearer token, the seven tools and the security model |
 | [docs/PHILIPS-KTC-2K-22GV1.md](docs/PHILIPS-KTC-2K-22GV1.md) | Device record from the Philips/KTC install: profile, config, permissions, 13 packages disabled, measurements, remote-control diagnosis |
 | [PROMPT.md](PROMPT.md) | The prompt for Claude Code / any coding agent |
 | [launcher/](launcher/) | The home screen. 4.7 MB including the wallpapers; plain Android, no background services. The only network use is fetching the cover art URL that the media session declares (Spotify points at a much larger image than the inline bitmap) — it is cached and skipped when offline |
@@ -73,6 +74,11 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 - **Hold OK on any tile** for Actions: pin/unpin from the dock, app info, open. The dock is stored on
   the device, so it no longer needs a rebuild to change; apps that are also in `config.xml` keep
   their configured position.
+- **Weather** under the date (Open-Meteo, no API key; city in `config.xml`) and, optionally, **Bing's
+  photo of the day** as the wallpaper (`bing_wallpaper`).
+- **AI control (MCP)**: long-press Settings to expose a LAN-only MCP server on `:8765`, so any AI
+  client can read the TV state and drive it. Pairing code on screen, bearer token, seven tools — see
+  [docs/MCP.md](docs/MCP.md).
 - A **now playing** card under the top-right pills (not above the dock): album art, title, artist, a
   progress line, and **previous / play-pause / next** buttons. It hides itself when nothing has
   played. The card is focusable and opens the app that is playing.

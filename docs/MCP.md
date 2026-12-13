@@ -1,0 +1,59 @@
+# AI control over MCP
+
+The launcher can expose a small [MCP](https://modelcontextprotocol.io/) server on the LAN so any AI
+client (Claude, ChatGPT, a local agent) can read the TV state and drive it.
+
+**Off by default.** Long-press the **Settings** pill to turn it on; the TV shows the port and a
+6-digit pairing code (valid for 5 minutes). The pill shows a dot (`Settings ●`) while the server is
+running. Long-press again to turn it off.
+
+## Pairing
+
+```bash
+# 1. exchange the code shown on the TV for a bearer token
+curl -s -X POST http://<tv-ip>:8765/pair -d '{"code":"123456"}'
+# -> {"token":"<32 hex chars>"}
+
+# 2. use the token
+curl -s -X POST http://<tv-ip>:8765/mcp \
+  -H "Authorization: Bearer <token>" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+```
+
+Requests without the token get `401`. The code expires after 5 minutes; toggle the server off/on for
+a new one.
+
+## Tools
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `get_status` | — | time, foreground app, active media (package / title / state), volume |
+| `list_apps` | — | installed TV apps (`package`, `label`) |
+| `launch_app` | `package` | open an app |
+| `media` | `action`: `play｜pause｜next｜previous` | active session transport |
+| `volume` | `action`: `up｜down｜mute｜level`, `value` | TV volume |
+| `set_input` | `name` | switch input by label (`hdmi1`, `av`, `live tv`…) |
+| `show_message` | `text` | toast on the TV |
+
+Example:
+
+```bash
+curl -s -X POST http://<tv-ip>:8765/mcp \
+  -H "Authorization: Bearer <token>" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
+       "params":{"name":"media","arguments":{"action":"pause"}}}'
+```
+
+## Security model
+
+- Off unless explicitly enabled on the TV; turning it off closes the socket.
+- Bearer token, never logged. The pairing code is short-lived and shown only on the TV screen.
+- **LAN only** — no relay, no cloud. Do not expose the port to the internet.
+- Tools are limited to what the launcher itself can do. No shell, no file access, no arbitrary
+  intent: `set_input` only opens a passthrough input the TV already reports.
+
+## Extending
+
+Add the descriptor in `McpServer.tools()` and the implementation in `MainActivity` (the
+`McpServer.Host` anonymous class), keeping the same rule: only actions the launcher can perform
+itself.
