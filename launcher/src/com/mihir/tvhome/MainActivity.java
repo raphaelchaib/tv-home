@@ -357,7 +357,7 @@ public class MainActivity extends Activity {
         npBg.setColors(new int[]{0xE61C1C1E, 0xF2000000});
         npBg.setStroke(dp(1), 0x26FFFFFF);
         nowPlayingRow.setBackground(npBg);
-        nowPlayingRow.setPadding(dp(12), dp(12), dp(22), dp(12));
+        nowPlayingRow.setPadding(dp(12), dp(12), dp(16), dp(12));
         nowPlayingRow.setElevation(dp(12));
         nowPlayingRow.setVisibility(View.GONE);
         nowPlayingRow.setId(View.generateViewId());
@@ -398,7 +398,7 @@ public class MainActivity extends Activity {
         npArtist.setSingleLine(true);
         npArtist.setEllipsize(TextUtils.TruncateAt.END);
         npBar = new NowPlayingBar(this);
-        int npWidth = dp(330);
+        int npWidth = dp(225);
         npText.addView(npTitle, new LinearLayout.LayoutParams(npWidth, -2));
         npText.addView(npArtist, new LinearLayout.LayoutParams(npWidth, -2));
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(npWidth, dp(6));
@@ -417,11 +417,11 @@ public class MainActivity extends Activity {
         npNext = npButton("⏭", 2);
         for (TextView b : new TextView[]{npPrev, npPlay, npNext}) {
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, dp(28));
-            blp.leftMargin = dp(8);
+            blp.leftMargin = dp(6);
             npButtons.addView(b, blp);
         }
         LinearLayout.LayoutParams npbLp = new LinearLayout.LayoutParams(-2, -2);
-        npbLp.leftMargin = dp(16);
+        npbLp.leftMargin = dp(12);
         nowPlayingRow.addView(npButtons, npbLp);
 
         LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(-2, -2);
@@ -1746,7 +1746,7 @@ public class MainActivity extends Activity {
         TextView b = text(10, "sans-serif-medium", 0xE6FFFFFF);
         b.setText(label);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setPadding(dp(9), 0, dp(9), 0);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         b.setFocusable(true);
         b.setId(View.generateViewId());
