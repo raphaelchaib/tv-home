@@ -482,10 +482,9 @@ public class MainActivity extends Activity {
         npbLp.leftMargin = dp(12);
         nowPlayingRow.addView(npButtons, npbLp);
 
-        LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(-2, -2);
-        npLp.gravity = Gravity.END;
-        npLp.bottomMargin = dp(16);
-        bottom.addView(nowPlayingRow, npLp);
+        // Sits under the top-right pills, not above the dock.
+        hero.addView(nowPlayingRow, lp(-2, -2, Gravity.END | Gravity.TOP,
+                dp(48), dp(80), dp(48), 0));
 
         title = text(34, "sans-serif-light", Color.WHITE);
         title.setAlpha(0f); // revealed with the entrance animation

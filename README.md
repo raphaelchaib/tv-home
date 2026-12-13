@@ -73,9 +73,9 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 - **Hold OK on any tile** for Actions: pin/unpin from the dock, app info, open. The dock is stored on
   the device, so it no longer needs a rebuild to change; apps that are also in `config.xml` keep
   their configured position.
-- A **now playing** card above the dock: album art, title, artist, a progress line, and **previous /
-  play-pause / next** buttons. It hides itself when nothing has played. The card is focusable and
-  opens the app that is playing.
+- A **now playing** card under the top-right pills (not above the dock): album art, title, artist, a
+  progress line, and **previous / play-pause / next** buttons. It hides itself when nothing has
+  played. The card is focusable and opens the app that is playing.
 - While media is **playing**, its cover becomes the backdrop: pinned left at full height, fading into
   the dark on the right. Pausing brings the nature wallpaper back.
 - A **recently used** row between the dock and the app list, newest first, filled from
