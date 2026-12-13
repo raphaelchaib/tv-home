@@ -67,8 +67,9 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 - Clock, greeting and date top-left. Frosted pills top-right for **voice** (opens the Assistant),
   **Inputs** (HDMI/AV/Live TV dropdown; the remote's Menu key opens it too, and so does Guide), **Wi-Fi**
   (shows the network name) and **Settings**.
-- A dock of your favourite apps. The focused app's name appears above it over a glow coloured from
-  its banner. Press Down for every other app in a grid.
+- A dock of your favourite apps (up to 8; tiles cap at 150dp so 4 apps do not make a tall band).
+  The focused app's name appears above it over a glow coloured from its banner. Press Down for every
+  other app in a grid.
 - **Hold OK on any tile** for Actions: pin/unpin from the dock, app info, open. The dock is stored on
   the device, so it no longer needs a rebuild to change; apps that are also in `config.xml` keep
   their configured position.

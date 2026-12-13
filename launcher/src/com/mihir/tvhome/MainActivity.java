@@ -499,13 +499,15 @@ public class MainActivity extends Activity {
         dockRow.setGravity(Gravity.CENTER);
         dockRow.setClipChildren(false);
         dockRow.setClipToPadding(false);
-        dockRow.setPadding(dp(20), dp(22), dp(20), dp(22));
+        dockRow.setPadding(dp(14), dp(14), dp(14), dp(14));
         GradientDrawable band = new GradientDrawable();
         band.setCornerRadius(dp(26));
         band.setColor(0x1FFFFFFF);
         band.setStroke(dp(1), 0x14FFFFFF);
         dockRow.setBackground(band);
-        bottom.addView(dockRow, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams dockLp = new LinearLayout.LayoutParams(-2, -2);
+        dockLp.gravity = Gravity.CENTER_HORIZONTAL;
+        bottom.addView(dockRow, dockLp);
 
         // In-progress titles: right under the dock, only when there is data.
         progressLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
@@ -686,8 +688,9 @@ public class MainActivity extends Activity {
         }
         AppSet set = new AppSet();
         Map<String, App> allApps = new HashMap<>(byPkg);
-        for (String p : dockPinned) {
-            App a = byPkg.remove(p);
+        int dockMax = Math.min(dockPinned.size(), 8);
+        for (int i = 0; i < dockMax; i++) {
+            App a = byPkg.remove(dockPinned.get(i));
             if (a != null) set.dock.add(a);
         }
         set.rest.addAll(byPkg.values());
@@ -815,6 +818,9 @@ public class MainActivity extends Activity {
     private void toggleDock(App app) {
         if (dockPinned.contains(app.pkg)) {
             dockPinned.remove(app.pkg);
+        } else if (dockPinned.size() >= 8) {
+            android.widget.Toast.makeText(this, "Dock cheio (máx. 8)", android.widget.Toast.LENGTH_SHORT).show();
+            return;
         } else {
             // Apps from config.xml keep their original position instead of jumping to the end.
             int pos = Arrays.asList(dockApps).indexOf(app.pkg);
@@ -940,10 +946,16 @@ public class MainActivity extends Activity {
         gridCards.clear();
         recentCards.clear();
 
+        // Fixed-width tiles (capped) keep the band short: 4 apps are 150dp, 8 shrink to fit.
+        int gap = dp(10);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int available = screenW - dp(96) - dp(28) - dp(16);
+        int count = Math.max(1, dock.size());
+        int tileW = Math.min(dp(150), (available - gap * (count - 1)) / count);
         for (int i = 0; i < dock.size(); i++) {
             View tile = tile(dock.get(i), dockCards, true);
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
-            p.setMargins(i == 0 ? 0 : dp(10), 0, i == dock.size() - 1 ? 0 : dp(10), 0);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(tileW, -2);
+            p.setMargins(i == 0 ? 0 : gap, 0, 0, 0);
             dockRow.addView(tile, p);
         }
 
