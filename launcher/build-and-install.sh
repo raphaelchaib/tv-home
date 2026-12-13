@@ -58,11 +58,21 @@ if [ -n "$ADB_BIN" ]; then
   else
     ADB=("$ADB_BIN")   # single device attached: let adb pick it
   fi
+  # Replacing the package drops the accessibility service on this TV build, so remember whether
+  # the owner had already granted it and restore it afterwards (it stays opt-in).
+  ACC_BEFORE="$("${ADB[@]}" shell settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r' || true)"
   "${ADB[@]}" install -r "$B/tvhome.apk"
   for c in "${CMDS[@]}"; do
     printf '$ %s\n' "$c"
     "${ADB[@]}" shell "$c" || echo "  (failed: $c)"
   done
+  if printf '%s' "$ACC_BEFORE" | grep -q 'com.mihir.tvhome/.TvAccessibilityService'; then
+    printf '$ restoring accessibility service\n'
+    printf '%s\n' "settings put secure enabled_accessibility_services $ACC_BEFORE" \
+      "settings put secure accessibility_enabled 1" | while read -r c; do
+      "${ADB[@]}" shell "$c" || echo "  (failed: $c)"
+    done
+  fi
 else
   PY="${PY:-../tools/venv/bin/python}"
   "$PY" -I ../tools/tv.py --push-b64 "$B/tvhome.apk" /data/local/tmp/tvhome.apk

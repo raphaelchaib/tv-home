@@ -34,6 +34,7 @@ public final class McpServer {
         boolean click(String query);
         boolean global(String action);
         boolean type(String text);
+        boolean openUri(String uri);
         void message(String text);
     }
 
@@ -56,8 +57,9 @@ public final class McpServer {
         this.code = code;
         this.codeUntil = System.currentTimeMillis() + 5 * 60 * 1000L;
         this.host = host;
-        server = new ServerSocket(port);
+        server = new ServerSocket();
         server.setReuseAddress(true);
+        server.bind(new java.net.InetSocketAddress(port));
         running = true;
         thread = new Thread(() -> {
             while (running) {
@@ -228,6 +230,9 @@ public final class McpServer {
             list.put(tool("global_action", "Global navigation",
                     actionSchemaArg("action", "back|home|recents|notifications")));
             list.put(tool("type_text", "Set the text of the focused input field", pkgSchema("text")));
+            list.put(tool("open_uri", "Open a title by URI (https or an app link). "
+                    + "file:, content:, intent: and javascript: are refused.",
+                    pkgSchema("uri")));
         } catch (Exception ignored) { }
         return list;
     }
@@ -308,6 +313,8 @@ public final class McpServer {
                     return host.global(args.optString("action")) ? "ok" : "error: unknown action";
                 case "type_text":
                     return host.type(args.optString("text")) ? "ok" : "error: no focused field";
+                case "open_uri":
+                    return host.openUri(args.optString("uri")) ? "ok" : "error: cannot open uri";
                 default:
                     return "error: unknown tool " + name;
             }

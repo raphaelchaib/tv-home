@@ -34,6 +34,26 @@ a new one.
 | `volume` | `action`: `up｜down｜mute｜level`, `value` | TV volume |
 | `set_input` | `name` | switch input by label (`hdmi1`, `av`, `live tv`…) |
 | `show_message` | `text` | toast on the TV |
+| `read_screen` | — | visible text/descriptions with bounds (needs accessibility) |
+| `click_text` | `text` | click the clickable element whose text contains the query |
+| `global_action` | `action`: `back｜home｜recents｜notifications` | system navigation |
+| `type_text` | `text` | fill the focused input field |
+
+## Screen control (opt-in accessibility)
+
+`read_screen`, `click_text`, `type_text` need the accessibility service, because an ordinary app
+cannot inject key events. Enable it once:
+
+```bash
+# either on the TV: Settings → Accessibility → "Home AI control"
+# or over ADB:
+adb shell settings put secure enabled_accessibility_services \
+  com.mihir.tvhome/com.mihir.tvhome.TvAccessibilityService
+adb shell settings put secure accessibility_enabled 1
+```
+
+The service never collects anything by itself: it only serialises the visible node tree when a tool
+asks, and `read_screen` is capped at 80 nodes. Turn it off in Settings to revoke it.
 
 Example:
 
