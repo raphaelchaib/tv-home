@@ -77,6 +77,13 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
   (`TvContract.WatchNextPrograms`) would give posters and resume points, but the provider is empty on
   the TVs tested so far, so there is nothing to read. The row hides itself when usage access is
   missing or nothing qualifies.
+- A **continue watching** row below it, per title: artwork, name and a progress line. It reads Watch
+  Next when it has rows and falls back to a small history the notification listener records from the
+  active media session (that is the only way to catch YouTube, which drops its session on Home). The
+  row stays hidden while it is empty.
+  - On the Philips/KTC set the vendor's TvProvider registers `watch_next_program` and rejects the
+    standard `watch-next-programs` path, so apps that use the standard constant get "Unknown URI" and
+    the table never fills. That is a vendor bug; the session history is the workaround.
 - 12 nature photos crossfade every 10 minutes, with a scrim so text stays readable. Swap them in
   `launcher/assets/wallpapers/` (1920×1080 JPEGs, credits in `launcher/WALLPAPER-CREDITS.md`).
 - Deterministic D-pad focus, remembers the last tile, picks up newly installed apps on return.

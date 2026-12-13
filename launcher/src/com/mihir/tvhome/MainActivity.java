@@ -10,6 +10,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -52,6 +53,9 @@ import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -59,6 +63,7 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -88,7 +93,7 @@ public class MainActivity extends Activity {
 
     /** One Watch Next entry: a title the user stopped part-way through. */
     static final class WatchItem {
-        String title, pkg, intentUri;
+        String title, pkg, intentUri, artFile;
         long positionMs, durationMs, engagedAt;
         App app;
     }
@@ -398,21 +403,7 @@ public class MainActivity extends Activity {
         dockRow.setBackground(band);
         bottom.addView(dockRow, new LinearLayout.LayoutParams(-1, -2));
 
-        // Recently used apps: sits between the dock and the full app list.
-        recentLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
-        recentLabel.setText("RECENTES");
-        recentLabel.setLetterSpacing(0.22f);
-        recentLabel.setVisibility(View.GONE);
-        content.addView(recentLabel, llp(-2, -2, dp(68), dp(4), 0, dp(14)));
-
-        recentRow = new LinearLayout(this);
-        recentRow.setOrientation(LinearLayout.HORIZONTAL);
-        recentRow.setClipChildren(false);
-        recentRow.setClipToPadding(false);
-        recentRow.setVisibility(View.GONE);
-        content.addView(recentRow, llp(-1, -2, dp(68), 0, dp(68), dp(30)));
-
-        // In-progress titles from Watch Next: below recents, only when the provider has data.
+        // In-progress titles: right under the dock, only when there is data.
         progressLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
         progressLabel.setText("CONTINUAR ASSISTINDO");
         progressLabel.setLetterSpacing(0.22f);
@@ -425,6 +416,20 @@ public class MainActivity extends Activity {
         progressRow.setClipToPadding(false);
         progressRow.setVisibility(View.GONE);
         content.addView(progressRow, llp(-1, -2, dp(68), 0, dp(68), dp(30)));
+
+        // Recently used apps: below in-progress, above the full app list.
+        recentLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
+        recentLabel.setText("RECENTES");
+        recentLabel.setLetterSpacing(0.22f);
+        recentLabel.setVisibility(View.GONE);
+        content.addView(recentLabel, llp(-2, -2, dp(68), dp(4), 0, dp(14)));
+
+        recentRow = new LinearLayout(this);
+        recentRow.setOrientation(LinearLayout.HORIZONTAL);
+        recentRow.setClipChildren(false);
+        recentRow.setClipToPadding(false);
+        recentRow.setVisibility(View.GONE);
+        content.addView(recentRow, llp(-1, -2, dp(68), 0, dp(68), dp(30)));
 
         appsLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
         appsLabel.setText("ALL APPS");
@@ -576,8 +581,40 @@ public class MainActivity extends Activity {
 
         // Recently used apps, newest first (needs usage access; empty without it).
         set.recent.addAll(computeRecent(allApps));
-        set.watch.addAll(queryWatchNext(allApps));
+        set.watch.addAll(computeProgress(allApps));
         return set;
+    }
+
+    /** Worker thread: Watch Next rows plus the media-session history, newest first. */
+    private List<WatchItem> computeProgress(Map<String, App> apps) {
+        List<WatchItem> all = new ArrayList<>(queryWatchNext(apps));
+        try {
+            SharedPreferences sp = getSharedPreferences(MediaListenerService.PREFS, MODE_PRIVATE);
+            JSONArray arr = new JSONArray(sp.getString(MediaListenerService.KEY, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                WatchItem w = new WatchItem();
+                w.pkg = o.optString("pkg");
+                w.title = o.optString("title");
+                w.positionMs = o.optLong("pos");
+                w.durationMs = o.optLong("dur");
+                w.engagedAt = o.optLong("ts");
+                w.artFile = o.optString("art");
+                if (w.title.isEmpty() || w.pkg.isEmpty()) continue;
+                w.app = apps.get(w.pkg);
+                all.add(w);
+            }
+        } catch (Exception ignored) { }
+        Map<String, WatchItem> best = new LinkedHashMap<>();
+        for (WatchItem w : all) {
+            String key = w.pkg + "|" + w.title;
+            WatchItem prev = best.get(key);
+            if (prev == null || w.engagedAt > prev.engagedAt) best.put(key, w);
+        }
+        List<WatchItem> out = new ArrayList<>(best.values());
+        Collections.sort(out, (x, y) -> Long.compare(y.engagedAt, x.engagedAt));
+        while (out.size() > cols) out.remove(out.size() - 1);
+        return out;
     }
 
     /** Worker thread: Watch Next rows, newest engagement first. Needs READ_TV_LISTINGS. */
@@ -780,7 +817,7 @@ public class MainActivity extends Activity {
         final int gen = buildGeneration;
         io.execute(() -> {
             final List<App> recent = computeRecent(snapshot);
-            final List<WatchItem> watch = queryWatchNext(snapshot);
+            final List<WatchItem> watch = computeProgress(snapshot);
             runOnUiThread(() -> {
                 if (gen != buildGeneration || isDestroyed()) return;
                 applyRecent(recent);
@@ -898,7 +935,18 @@ public class MainActivity extends Activity {
         bg.setColor(w.app != null && w.app.isBanner ? 0xFF1C1C1E : darken(base, 0.45f));
         card.setBackground(bg);
 
-        if (w.app != null && w.app.art != null) {
+        if (w.artFile != null && !w.artFile.isEmpty()) {
+            Bitmap thumb = null;
+            try {
+                thumb = BitmapFactory.decodeFile(new java.io.File(getFilesDir(), w.artFile).getAbsolutePath());
+            } catch (RuntimeException ignored) { }
+            if (thumb != null) {
+                ImageView img = new ImageView(this);
+                img.setImageBitmap(thumb);
+                img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                card.addView(img, new FrameLayout.LayoutParams(-1, -1));
+            }
+        } else if (w.app != null && w.app.art != null) {
             ImageView img = new ImageView(this);
             img.setImageDrawable(w.app.art);
             if (w.app.isBanner) {
@@ -911,6 +959,13 @@ public class MainActivity extends Activity {
         }
 
         if (fraction >= 0f) {
+            // The art can be white (YouTube), so darken the bottom strip before drawing the bar.
+            View scrim = new View(this);
+            scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0x00000000, 0x59000000}));
+            FrameLayout.LayoutParams scrimLp = new FrameLayout.LayoutParams(-1, dp(40), Gravity.BOTTOM);
+            card.addView(scrim, scrimLp);
+
             NowPlayingBar bar = new NowPlayingBar(this);
             bar.setProgress(fraction);
             FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-1, dp(6), Gravity.BOTTOM);
@@ -988,8 +1043,8 @@ public class MainActivity extends Activity {
             c.setNextFocusUpId(np ? nowPlayingRow.getId() : topId);
             c.setNextFocusLeftId(i == 0 ? c.getId() : dockCards.get(i - 1).getId());
             c.setNextFocusRightId(i == d - 1 ? c.getId() : dockCards.get(i + 1).getId());
-            c.setNextFocusDownId(rc > 0 ? recentCards.get(Math.min(i, rc - 1)).getId()
-                    : pc > 0 ? progressCards.get(Math.min(i, pc - 1)).getId()
+            c.setNextFocusDownId(pc > 0 ? progressCards.get(Math.min(i, pc - 1)).getId()
+                    : rc > 0 ? recentCards.get(Math.min(i, rc - 1)).getId()
                     : g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
         }
         if (np) {
@@ -1000,17 +1055,17 @@ public class MainActivity extends Activity {
         }
         for (int i = 0; i < rc; i++) {
             View c = recentCards.get(i);
-            c.setNextFocusUpId(d > 0 ? dockCards.get(Math.min(i, d - 1)).getId() : topId);
-            c.setNextFocusDownId(pc > 0 ? progressCards.get(Math.min(i, pc - 1)).getId()
-                    : g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
+            c.setNextFocusUpId(pc > 0 ? progressCards.get(Math.min(i, pc - 1)).getId()
+                    : d > 0 ? dockCards.get(Math.min(i, d - 1)).getId() : topId);
+            c.setNextFocusDownId(g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
             c.setNextFocusLeftId(i == 0 ? c.getId() : recentCards.get(i - 1).getId());
             c.setNextFocusRightId(i == rc - 1 ? c.getId() : recentCards.get(i + 1).getId());
         }
         for (int i = 0; i < pc; i++) {
             View c = progressCards.get(i);
-            c.setNextFocusUpId(rc > 0 ? recentCards.get(Math.min(i, rc - 1)).getId()
-                    : d > 0 ? dockCards.get(Math.min(i, d - 1)).getId() : topId);
-            c.setNextFocusDownId(g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
+            c.setNextFocusUpId(d > 0 ? dockCards.get(Math.min(i, d - 1)).getId() : topId);
+            c.setNextFocusDownId(rc > 0 ? recentCards.get(Math.min(i, rc - 1)).getId()
+                    : g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
             c.setNextFocusLeftId(i == 0 ? c.getId() : progressCards.get(i - 1).getId());
             c.setNextFocusRightId(i == pc - 1 ? c.getId() : progressCards.get(i + 1).getId());
         }
@@ -1019,8 +1074,8 @@ public class MainActivity extends Activity {
             View c = gridCards.get(j);
             int r = j / cols, col = j % cols;
             c.setNextFocusUpId(r != 0 ? gridCards.get(j - cols).getId()
-                    : pc > 0 ? progressCards.get(Math.min(col, pc - 1)).getId()
                     : rc > 0 ? recentCards.get(Math.min(col, rc - 1)).getId()
+                    : pc > 0 ? progressCards.get(Math.min(col, pc - 1)).getId()
                     : d > 0 ? dockCards.get(Math.min(col, d - 1)).getId() : topId);
             c.setNextFocusDownId(j + cols < g ? gridCards.get(j + cols).getId()
                     : r < lastRow ? gridCards.get(g - 1).getId() : c.getId());
