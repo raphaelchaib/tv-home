@@ -13,6 +13,10 @@ import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
 import android.util.Log;
 
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -36,6 +40,36 @@ public class MediaListenerService extends NotificationListenerService {
     static final String KEY = "items";
     private static final int MAX_ITEMS = 20;
     private static final long SAMPLE_MS = 15000;
+
+    /** The "continue watching" row is for video: music players are excluded. */
+    private static final Set<String> MUSIC_PACKAGES = new HashSet<>(Arrays.asList(
+            "com.spotify.tv.android",
+            "com.google.android.youtube.tvmusic"));
+
+    /** Known video apps on Android TV; anything else qualifies via the HAS_VIDEO/VIDEO_* keys. */
+    private static final Set<String> VIDEO_PACKAGES = new HashSet<>(Arrays.asList(
+            "com.google.android.youtube.tv",
+            "com.netflix.ninja",
+            "com.amazon.amazonvideo.livingroom",
+            "com.apple.atve.androidtv.appletv",
+            "br.com.claro.now.smarttvclient",
+            "com.rtk.mediabrowser"));
+
+    static boolean isMusic(String pkg) {
+        return pkg != null && MUSIC_PACKAGES.contains(pkg);
+    }
+
+    static boolean isVideo(String pkg, MediaMetadata md) {
+        if (pkg == null) return false;
+        if (MUSIC_PACKAGES.contains(pkg)) return false;
+        if (VIDEO_PACKAGES.contains(pkg)) return true;
+        if (md == null) return false;
+        // Video apps advertise these keys; MediaMetadataCompat constants are not in the framework.
+        Set<String> keys = md.keySet();
+        return keys.contains("android.media.metadata.VIDEO_WIDTH")
+                || keys.contains("android.media.metadata.VIDEO_HEIGHT")
+                || keys.contains("android.media.metadata.HAS_VIDEO");
+    }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<MediaController> tracked = new ArrayList<>();
@@ -110,6 +144,7 @@ public class MediaListenerService extends NotificationListenerService {
             MediaMetadata md = c.getMetadata();
             PlaybackState ps = c.getPlaybackState();
             if (md == null || ps == null) return;
+            if (!isVideo(c.getPackageName(), md)) return; // music is not "continue watching"
             CharSequence title = md.getDescription().getTitle();
             if (title == null || title.length() == 0) return;
             long duration = md.getLong(MediaMetadata.METADATA_KEY_DURATION);

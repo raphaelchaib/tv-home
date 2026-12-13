@@ -52,7 +52,7 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 | Path | What it is |
 |---|---|
 | [PROMPT.md](PROMPT.md) | The prompt for Claude Code / any coding agent |
-| [launcher/](launcher/) | The home screen. 4.7 MB including the wallpapers; plain Android, no network, no background services |
+| [launcher/](launcher/) | The home screen. 4.7 MB including the wallpapers; plain Android, no background services. The only network use is fetching the cover art URL that the media session declares (Spotify points at a much larger image than the inline bitmap) — it is cached and skipped when offline |
 | [launcher/res/values/config.xml](launcher/res/values/config.xml) | Dock apps, hidden apps, Live TV app, grid columns |
 | [tools/tv.py](tools/tv.py) | Pure-Python ADB client: shell, batch, screenshots, chunked APK push |
 | [tools/find-tv.sh](tools/find-tv.sh) | Finds Android TVs on your Wi-Fi |
@@ -84,7 +84,8 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 - A **continue watching** row below it, per title: artwork, name and a progress line. It reads Watch
   Next when it has rows and falls back to a small history the notification listener records from the
   active media session (that is the only way to catch YouTube, which drops its session on Home). The
-  row stays hidden while it is empty.
+  row stays hidden while it is empty, and only **video** apps are recorded — music players are
+  filtered out (known video packages, plus `HAS_VIDEO`/`VIDEO_WIDTH`/`VIDEO_HEIGHT` keys).
   - On the Philips/KTC set the vendor's TvProvider registers `watch_next_program` and rejects the
     standard `watch-next-programs` path, so apps that use the standard constant get "Unknown URI" and
     the table never fills. That is a vendor bug; the session history is the workaround.

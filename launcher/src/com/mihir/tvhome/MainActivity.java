@@ -109,6 +109,16 @@ public class MainActivity extends Activity {
     private final Map<String, Integer> colorCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, App> appByPkg = new HashMap<>();
     private String lastDynamicSig = "";
+    private String npArtUri;
+    private boolean npPlaying;
+
+    /** Small LRU of cover art fetched from the URL the session declares. */
+    private final Map<String, Bitmap> artCache =
+            new LinkedHashMap<String, Bitmap>(4, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> e) {
+                    return size() > 4;
+                }
+            };
 
     /** Small LRU of decoded continue-watching thumbnails (worker thread only). */
     private final Map<String, Bitmap> thumbCache =
@@ -661,6 +671,7 @@ public class MainActivity extends Activity {
                 w.engagedAt = o.optLong("ts");
                 w.artFile = o.optString("art");
                 w.sub = o.optString("sub");
+                if (MediaListenerService.isMusic(w.pkg)) continue;
                 if (w.title.isEmpty() || w.pkg.isEmpty()) continue;
                 w.app = apps.get(w.pkg);
                 w.thumb = loadThumb(w.artFile);
@@ -1470,6 +1481,8 @@ public class MainActivity extends Activity {
         npDuration = w.durationMs;
         npSpeed = 0f;
         npUpdatedAt = 0;
+        npArtUri = null;
+        npPlaying = false;
         tickNowPlaying();
         npButtons.setVisibility(View.GONE);
         cover.setVisibility(View.GONE);
@@ -1503,6 +1516,9 @@ public class MainActivity extends Activity {
             try { npArt.setImageDrawable(getPackageManager().getApplicationIcon(c.getPackageName())); }
             catch (PackageManager.NameNotFoundException e) { npArt.setImageDrawable(null); }
         }
+        String artUri = md.getString(MediaMetadata.METADATA_KEY_ART_URI);
+        if (artUri == null) artUri = md.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI);
+        npArtUri = artUri;
         // Tint the card with a dark version of the cover so the art and the card feel like one piece.
         boolean focused = nowPlayingRow.hasFocus();
         npBg.setColors(new int[]{withAlpha(artTint(art), 0.92f), 0xF2000000});
@@ -1516,6 +1532,7 @@ public class MainActivity extends Activity {
         }
         npDuration = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
         boolean playing = ps != null && ps.getState() == PlaybackState.STATE_PLAYING;
+        npPlaying = playing;
         npButtons.setVisibility(View.VISIBLE);
         npPlay.setKind(playing ? MediaIcon.PLAYING : MediaIcon.PLAY);
         if (playing && art != null) {
@@ -1523,6 +1540,10 @@ public class MainActivity extends Activity {
             cover.setVisibility(View.VISIBLE);
         } else {
             cover.setVisibility(View.GONE);
+        }
+        // The session sometimes points at a much larger copy than the inline bitmap (Spotify does).
+        if (artUri != null && (artUri.startsWith("http://") || artUri.startsWith("https://"))) {
+            loadRemoteArt(artUri);
         }
         nowPlayingRow.setVisibility(View.VISIBLE);
         wireFocus();
@@ -1545,6 +1566,43 @@ public class MainActivity extends Activity {
             return Color.HSVToColor(hsv);
         } catch (RuntimeException e) {
             return 0xFF1C1C1E;
+        }
+    }
+
+    /** Fetch the larger cover the session declares, on a worker, and cache it. */
+    private void loadRemoteArt(final String url) {
+        Bitmap cached;
+        synchronized (artCache) { cached = artCache.get(url); }
+        if (cached != null) { applyRemoteArt(cached); return; }
+        io.execute(() -> {
+            Bitmap bm = null;
+            try {
+                java.net.HttpURLConnection conn =
+                        (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(6000);
+                conn.setInstanceFollowRedirects(true);
+                try (java.io.InputStream in = conn.getInputStream()) {
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inPreferredConfig = Bitmap.Config.RGB_565;
+                    bm = BitmapFactory.decodeStream(in, null, o);
+                }
+                conn.disconnect();
+            } catch (Exception ignored) { }
+            final Bitmap result = bm;
+            if (result == null) return;
+            synchronized (artCache) { artCache.put(url, result); }
+            runOnUiThread(() -> {
+                if (!isDestroyed() && url.equals(npArtUri)) applyRemoteArt(result);
+            });
+        });
+    }
+
+    private void applyRemoteArt(Bitmap bm) {
+        npArt.setImageBitmap(bm);
+        if (npPlaying) {
+            cover.setCover(bm);
+            cover.setVisibility(View.VISIBLE);
         }
     }
 
@@ -1917,23 +1975,7 @@ public class MainActivity extends Activity {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
         private Bitmap bmp;
         CoverView(Context c) { super(c); }
-        void setCover(Bitmap b) { bmp = soften(b); invalidate(); }
-
-        /**
-         * Session art is often 300x300 and would be upscaled 2.4x at 720p, which reads as a blurry
-         * upscale. Downscaling first turns it into a smooth ambient wash instead (Spotify/Apple
-         * style); the sharp copy stays on the card.
-         */
-        private static Bitmap soften(Bitmap src) {
-            if (src == null) return null;
-            try {
-                int w = Math.max(1, src.getWidth() / 4);
-                int h = Math.max(1, src.getHeight() / 4);
-                return Bitmap.createScaledBitmap(src, w, h, true);
-            } catch (RuntimeException e) {
-                return src;
-            }
-        }
+        void setCover(Bitmap b) { bmp = b; invalidate(); }
 
         @Override protected void onDraw(Canvas c) {
             c.drawColor(0xFF0A0A0A);

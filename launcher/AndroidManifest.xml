@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <!-- Watch Next: per-title "in progress" cards with a resume intent. -->
     <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
+    <!-- Used only to fetch the cover art URL declared by the media session (Spotify/YouTube). -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
