@@ -1227,6 +1227,9 @@ public class MainActivity extends Activity {
         int d = dockCards.size(), g = gridCards.size();
         int rc = recentCards.size(), pc = progressCards.size();
         boolean np = nowPlayingRow != null && nowPlayingRow.getVisibility() == View.VISIBLE;
+        boolean npButtonsOn = np && npButtons != null && npButtons.getVisibility() == View.VISIBLE;
+        // Entering the now playing card lands on play/pause when the controls are available.
+        int npEntryId = npButtonsOn ? npPlay.getId() : (np ? nowPlayingRow.getId() : View.NO_ID);
         for (int i = 0; i < pills.size(); i++) {
             View p = pills.get(i);
             p.setNextFocusLeftId(i == 0 ? p.getId() : pills.get(i - 1).getId());
@@ -1237,7 +1240,7 @@ public class MainActivity extends Activity {
         int topId = pills.get(0).getId();
         for (int i = 0; i < d; i++) {
             View c = dockCards.get(i);
-            c.setNextFocusUpId(np ? nowPlayingRow.getId() : topId);
+            c.setNextFocusUpId(np ? npEntryId : topId);
             c.setNextFocusLeftId(i == 0 ? c.getId() : dockCards.get(i - 1).getId());
             c.setNextFocusRightId(i == d - 1 ? c.getId() : dockCards.get(i + 1).getId());
             c.setNextFocusDownId(pc > 0 ? progressCards.get(Math.min(i, pc - 1)).getId()
@@ -1248,18 +1251,18 @@ public class MainActivity extends Activity {
             View down = lastDockFocusId != View.NO_ID ? findViewById(lastDockFocusId) : null;
             if (down == null && d > 0) down = dockCards.get(d - 1);
             int downId = down != null ? down.getId() : topId;
-            boolean hasButtons = npButtons != null && npButtons.getVisibility() == View.VISIBLE;
             nowPlayingRow.setNextFocusUpId(topId);
             nowPlayingRow.setNextFocusDownId(downId);
             nowPlayingRow.setNextFocusLeftId(nowPlayingRow.getId());
-            nowPlayingRow.setNextFocusRightId(hasButtons ? npPrev.getId() : nowPlayingRow.getId());
-            if (hasButtons) {
+            nowPlayingRow.setNextFocusRightId(npButtonsOn ? npPrev.getId() : nowPlayingRow.getId());
+            if (npButtonsOn) {
+                // card -> prev -> play -> next -> card
                 npPrev.setNextFocusLeftId(nowPlayingRow.getId());
                 npPrev.setNextFocusRightId(npPlay.getId());
                 npPlay.setNextFocusLeftId(npPrev.getId());
                 npPlay.setNextFocusRightId(npNext.getId());
                 npNext.setNextFocusLeftId(npPlay.getId());
-                npNext.setNextFocusRightId(npNext.getId());
+                npNext.setNextFocusRightId(nowPlayingRow.getId());
                 for (View b : new View[]{npPrev, npPlay, npNext}) {
                     b.setNextFocusUpId(topId);
                     b.setNextFocusDownId(downId);
