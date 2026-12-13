@@ -1476,7 +1476,7 @@ public class MainActivity extends Activity {
             try { npArt.setImageDrawable(getPackageManager().getApplicationIcon(w.pkg)); }
             catch (PackageManager.NameNotFoundException e) { npArt.setImageDrawable(null); }
         }
-        boolean focused = nowPlayingRow.hasFocus();
+        boolean focused = nowPlayingRow.isFocused(); // isFocused: a child button must not light the card ring
         npBg.setColors(new int[]{withAlpha(artTint(bm), 0.92f), 0xF2000000});
         npBg.setStroke(dp(focused ? 2 : 1), focused ? 0xFFFFFFFF : 0x26FFFFFF);
         nowPlayingRow.setBackground(npBg);
@@ -1523,7 +1523,7 @@ public class MainActivity extends Activity {
         if (artUri == null) artUri = md.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI);
         npArtUri = artUri;
         // Tint the card with a dark version of the cover so the art and the card feel like one piece.
-        boolean focused = nowPlayingRow.hasFocus();
+        boolean focused = nowPlayingRow.isFocused(); // isFocused: a child button must not light the card ring
         npBg.setColors(new int[]{withAlpha(artTint(art), 0.92f), 0xF2000000});
         npBg.setStroke(dp(focused ? 2 : 1), focused ? 0xFFFFFFFF : 0x26FFFFFF);
         nowPlayingRow.setBackground(npBg);
@@ -1954,7 +1954,8 @@ public class MainActivity extends Activity {
                     path.addRect(cx + gap, cy - s * 0.62f, cx + gap + bw, cy + s * 0.62f, Path.Direction.CW);
                     break;
                 default:
-                    triangle(path, cx - s * 0.28f, cy, s * 0.66f, false);
+                    // Play triangles look left-heavy; centre it and nudge right optically.
+                    triangle(path, cx + s * 0.05f, cy, s * 0.64f, false);
                     break;
             }
             c.drawPath(path, p);
