@@ -130,6 +130,7 @@ public class MainActivity extends Activity {
     private ImageView npArt;
     private TextView npTitle, npArtist;
     private NowPlayingBar npBar;
+    private GradientDrawable npBg;
     private MediaController npController;
     private String npPackage;
     private long npDuration, npPosition;
@@ -309,16 +310,18 @@ public class MainActivity extends Activity {
         bottom.setClipToPadding(false);
         hero.addView(bottom, lp(-1, -2, Gravity.BOTTOM, dp(48), 0, dp(48), dp(30)));
 
-        // Now playing: small card above the dock, hidden when nothing is playing.
+        // Now playing: card above the dock, hidden when nothing is playing.
         nowPlayingRow = new LinearLayout(this);
         nowPlayingRow.setOrientation(LinearLayout.HORIZONTAL);
         nowPlayingRow.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable npBg = new GradientDrawable();
-        npBg.setCornerRadius(dp(14));
-        npBg.setColor(0xCC000000);
+        npBg = new GradientDrawable();
+        npBg.setCornerRadius(dp(18));
+        npBg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+        npBg.setColors(new int[]{0xE61C1C1E, 0xF2000000});
         npBg.setStroke(dp(1), 0x26FFFFFF);
         nowPlayingRow.setBackground(npBg);
-        nowPlayingRow.setPadding(dp(10), dp(8), dp(16), dp(8));
+        nowPlayingRow.setPadding(dp(12), dp(12), dp(22), dp(12));
+        nowPlayingRow.setElevation(dp(12));
         nowPlayingRow.setVisibility(View.GONE);
         nowPlayingRow.setId(View.generateViewId());
         nowPlayingRow.setFocusable(true);
@@ -330,38 +333,47 @@ public class MainActivity extends Activity {
             v.animate().scaleX(has ? 1.04f : 1f).scaleY(has ? 1.04f : 1f).setDuration(180).start();
         });
 
+        int artSize = dp(96);
+        FrameLayout artBox = new FrameLayout(this);
         npArt = new ImageView(this);
         npArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
         npArt.setClipToOutline(true);
         npArt.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View v, Outline o) {
-                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(8));
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(14));
             }
         });
-        nowPlayingRow.addView(npArt, new LinearLayout.LayoutParams(dp(64), dp(64)));
+        artBox.addView(npArt, new FrameLayout.LayoutParams(artSize, artSize));
+        View artRing = new View(this);
+        GradientDrawable artRingBg = new GradientDrawable();
+        artRingBg.setCornerRadius(dp(14));
+        artRingBg.setStroke(dp(1), 0x40FFFFFF);
+        artRing.setBackground(artRingBg);
+        artBox.addView(artRing, new FrameLayout.LayoutParams(artSize, artSize));
+        nowPlayingRow.addView(artBox, new LinearLayout.LayoutParams(artSize, artSize));
 
         LinearLayout npText = new LinearLayout(this);
         npText.setOrientation(LinearLayout.VERTICAL);
-        npTitle = text(14, "sans-serif-medium", Color.WHITE);
+        npTitle = text(16, "sans-serif-medium", Color.WHITE);
         npTitle.setSingleLine(true);
         npTitle.setEllipsize(TextUtils.TruncateAt.END);
-        npArtist = text(11, "sans-serif", 0xB3FFFFFF);
+        npArtist = text(12, "sans-serif", 0xB3FFFFFF);
         npArtist.setSingleLine(true);
         npArtist.setEllipsize(TextUtils.TruncateAt.END);
         npBar = new NowPlayingBar(this);
-        int npWidth = dp(320);
+        int npWidth = dp(330);
         npText.addView(npTitle, new LinearLayout.LayoutParams(npWidth, -2));
         npText.addView(npArtist, new LinearLayout.LayoutParams(npWidth, -2));
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(npWidth, dp(6));
-        barLp.topMargin = dp(6);
+        barLp.topMargin = dp(10);
         npText.addView(npBar, barLp);
         LinearLayout.LayoutParams npTextLp = new LinearLayout.LayoutParams(-2, -2);
-        npTextLp.leftMargin = dp(12);
+        npTextLp.leftMargin = dp(16);
         nowPlayingRow.addView(npText, npTextLp);
 
         LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(-2, -2);
         npLp.gravity = Gravity.END;
-        npLp.bottomMargin = dp(14);
+        npLp.bottomMargin = dp(16);
         bottom.addView(nowPlayingRow, npLp);
 
         title = text(34, "sans-serif-light", Color.WHITE);
@@ -1124,6 +1136,11 @@ public class MainActivity extends Activity {
             try { npArt.setImageDrawable(getPackageManager().getApplicationIcon(c.getPackageName())); }
             catch (PackageManager.NameNotFoundException e) { npArt.setImageDrawable(null); }
         }
+        // Tint the card with a dark version of the cover so the art and the card feel like one piece.
+        boolean focused = nowPlayingRow.hasFocus();
+        npBg.setColors(new int[]{withAlpha(artTint(art), 0.92f), 0xF2000000});
+        npBg.setStroke(dp(focused ? 2 : 1), focused ? 0xFFFFFFFF : 0x26FFFFFF);
+        nowPlayingRow.setBackground(npBg);
         PlaybackState ps = c.getPlaybackState();
         if (ps != null) {
             npPosition = ps.getPosition();
@@ -1138,8 +1155,24 @@ public class MainActivity extends Activity {
         handler.postDelayed(npTick, 1000);
     }
 
-    private void tickNowPlaying() {
-        if (npBar == null) return;
+    /** Dark, muted tint of the cover, used as the card background. */
+    private int artTint(Bitmap bm) {
+        if (bm == null) return 0xFF1C1C1E;
+        try {
+            Bitmap one = Bitmap.createScaledBitmap(bm, 1, 1, true);
+            int c = one.getPixel(0, 0);
+            one.recycle();
+            float[] hsv = new float[3];
+            Color.colorToHSV(c, hsv);
+            hsv[1] = Math.min(0.75f, Math.max(0.35f, hsv[1]));
+            hsv[2] = 0.26f;
+            return Color.HSVToColor(hsv);
+        } catch (RuntimeException e) {
+            return 0xFF1C1C1E;
+        }
+    }
+
+    private void tickNowPlaying() {        if (npBar == null) return;
         if (npDuration <= 0) { npBar.setProgress(0f); return; }
         long pos = npPosition;
         if (npSpeed > 0f && npUpdatedAt > 0L) {
