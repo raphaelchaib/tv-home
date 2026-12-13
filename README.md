@@ -62,15 +62,19 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 
 ## The launcher
 
-- Clock, greeting and date top-left. Frosted pills top-right for **Inputs** (HDMI/AV/Live TV
-  dropdown; the remote's Menu key opens it too), **Wi-Fi** (shows the network name) and **Settings**.
+- Clock, greeting and date top-left. Frosted pills top-right for **voice** (opens the Assistant),
+  **Inputs** (HDMI/AV/Live TV dropdown; the remote's Menu key opens it too, and so does Guide), **Wi-Fi**
+  (shows the network name) and **Settings**.
 - A dock of your favourite apps. The focused app's name appears above it over a glow coloured from
   its banner. Press Down for every other app in a grid.
-- A **now playing** card above the dock: album art, title, artist and a progress line, read from the
-  active media session. It hides itself when nothing is playing. This needs notification-listener
-  access, which the install script grants over ADB
-  (`cmd notification allow_listener com.mihir.tvhome/.MediaListenerService`); without it the card
-  simply stays hidden.
+- **Hold OK on any tile** for Actions: pin/unpin from the dock, app info, open. The dock is stored on
+  the device, so it no longer needs a rebuild to change; apps that are also in `config.xml` keep
+  their configured position.
+- A **now playing** card above the dock: album art, title, artist, a progress line, and **previous /
+  play-pause / next** buttons. It hides itself when nothing has played. The card is focusable and
+  opens the app that is playing.
+- While media is **playing**, its cover becomes the backdrop: pinned left at full height, fading into
+  the dark on the right. Pausing brings the nature wallpaper back.
 - A **recently used** row between the dock and the app list, newest first, filled from
   `UsageStatsManager` (usage access is granted by the install script with
   `appops set com.mihir.tvhome GET_USAGE_STATS allow`). This is app-level, not per-title: Watch Next

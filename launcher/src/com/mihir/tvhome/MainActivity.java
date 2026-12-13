@@ -19,8 +19,11 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -79,6 +82,7 @@ public class MainActivity extends Activity {
 
     // Dock, hidden apps, Live TV and grid width come from res/values/config.xml.
     private String[] dockApps;
+    private final List<String> dockPinned = new ArrayList<>();
     private final Set<String> hidden = new HashSet<>();
     private String liveTvPkg, inputPickerPkg;
     private int cols;
@@ -152,6 +156,9 @@ public class MainActivity extends Activity {
     private TextView npTitle, npArtist;
     private NowPlayingBar npBar;
     private GradientDrawable npBg;
+    private LinearLayout npButtons;
+    private TextView npPrev, npPlay, npNext;
+    private CoverView cover;
     private MediaController npController;
     private String npPackage;
     private long npDuration, npPosition;
@@ -192,6 +199,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         dockApps = getResources().getStringArray(R.array.dock_apps);
+        dockPinned.addAll(readPinnedDock());
         hidden.addAll(Arrays.asList(getResources().getStringArray(R.array.hidden_apps)));
         hidden.add(getPackageName());
         liveTvPkg = getString(R.string.live_tv_package);
@@ -287,6 +295,10 @@ public class MainActivity extends Activity {
         wallFront = wallpaperLayer();
         root.addView(wallBack, new FrameLayout.LayoutParams(-1, -1));
         root.addView(wallFront, new FrameLayout.LayoutParams(-1, -1));
+        // Cover art as the backdrop while something plays: left, large, fading to the right.
+        cover = new CoverView(this);
+        cover.setVisibility(View.GONE);
+        root.addView(cover, new FrameLayout.LayoutParams(-1, -1));
         // Scrim: darker at the top (clock, pills) and bottom (dock) so text stays readable.
         View scrim = new View(this);
         scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -396,6 +408,22 @@ public class MainActivity extends Activity {
         npTextLp.leftMargin = dp(16);
         nowPlayingRow.addView(npText, npTextLp);
 
+        npButtons = new LinearLayout(this);
+        npButtons.setOrientation(LinearLayout.HORIZONTAL);
+        npButtons.setGravity(Gravity.CENTER_VERTICAL);
+        npButtons.setVisibility(View.GONE);
+        npPrev = npButton("⏮", 0);
+        npPlay = npButton("⏸", 1);
+        npNext = npButton("⏭", 2);
+        for (TextView b : new TextView[]{npPrev, npPlay, npNext}) {
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, dp(28));
+            blp.leftMargin = dp(8);
+            npButtons.addView(b, blp);
+        }
+        LinearLayout.LayoutParams npbLp = new LinearLayout.LayoutParams(-2, -2);
+        npbLp.leftMargin = dp(16);
+        nowPlayingRow.addView(npButtons, npbLp);
+
         LinearLayout.LayoutParams npLp = new LinearLayout.LayoutParams(-2, -2);
         npLp.gravity = Gravity.END;
         npLp.bottomMargin = dp(16);
@@ -502,13 +530,15 @@ public class MainActivity extends Activity {
         LinearLayout right = new LinearLayout(this);
         right.setGravity(Gravity.CENTER_VERTICAL);
         right.setClipChildren(false);
+        TextView voice = pill("", "🎤");
+        voice.setOnClickListener(v -> launchVoice());
         TextView inputs = pill("Inputs", "⇥");
         inputs.setOnClickListener(v -> showInputs(v));
         wifiPill = pill("Wi-Fi", "◉");
         wifiPill.setOnClickListener(v -> launch(new Intent(Settings.ACTION_WIFI_SETTINGS)));
         TextView settings = pill("Settings", "⚙");
         settings.setOnClickListener(v -> launch(new Intent(Settings.ACTION_SETTINGS)));
-        for (TextView p : new TextView[]{inputs, wifiPill, settings}) {
+        for (TextView p : new TextView[]{voice, inputs, wifiPill, settings}) {
             right.addView(p, llp(-2, dp(30), dp(10), 0, 0, 0));
             pills.add(p);
         }
@@ -598,7 +628,7 @@ public class MainActivity extends Activity {
         }
         AppSet set = new AppSet();
         Map<String, App> allApps = new HashMap<>(byPkg);
-        for (String p : dockApps) {
+        for (String p : dockPinned) {
             App a = byPkg.remove(p);
             if (a != null) set.dock.add(a);
         }
@@ -707,6 +737,74 @@ public class MainActivity extends Activity {
         } catch (RuntimeException ignored) { }
         if (bm != null) synchronized (thumbCache) { thumbCache.put(file, bm); }
         return bm;
+    }
+
+    /** Dock from the TV itself (long-press a tile), falling back to config.xml. */
+    private List<String> readPinnedDock() {
+        List<String> out = new ArrayList<>();
+        String raw = getSharedPreferences("dock", MODE_PRIVATE).getString("pinned", null);
+        if (raw == null) {
+            out.addAll(Arrays.asList(getResources().getStringArray(R.array.dock_apps)));
+            return out;
+        }
+        for (String s : raw.split(",")) {
+            if (!s.trim().isEmpty()) out.add(s.trim());
+        }
+        return out;
+    }
+
+    private void toggleDock(App app) {
+        if (dockPinned.contains(app.pkg)) {
+            dockPinned.remove(app.pkg);
+        } else {
+            // Apps from config.xml keep their original position instead of jumping to the end.
+            int pos = Arrays.asList(dockApps).indexOf(app.pkg);
+            if (pos >= 0 && pos <= dockPinned.size()) dockPinned.add(pos, app.pkg);
+            else dockPinned.add(app.pkg);
+        }
+        getSharedPreferences("dock", MODE_PRIVATE).edit()
+                .putString("pinned", TextUtils.join(",", dockPinned)).apply();
+        requestAppsRebuild();
+    }
+
+    private void openAppInfo(App app) {
+        launch(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + app.pkg)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    /** Hold OK on a tile: pin/unpin from the dock, app info, open. */
+    private void showTileActions(View anchor, App app) {
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(8), dp(8), dp(8), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(16));
+        bg.setColor(0xF02A2A2E);
+        bg.setStroke(dp(1), 0x26FFFFFF);
+        list.setBackground(bg);
+
+        PopupWindow pw = new PopupWindow(list, dp(300), -2, true);
+        boolean pinned = dockPinned.contains(app.pkg);
+        List<TextView> rows = new ArrayList<>();
+        rows.add(inputRow(pinned ? "Remover do dock" : "Fixar no dock", () -> toggleDock(app)));
+        rows.add(inputRow("Informações do app", () -> openAppInfo(app)));
+        rows.add(inputRow("Abrir", () -> openPackage(app.pkg)));
+        for (TextView r : rows) {
+            r.setOnClickListener(v -> { pw.dismiss(); ((Runnable) r.getTag()).run(); });
+            list.addView(r, new LinearLayout.LayoutParams(-1, dp(40)));
+        }
+        for (int i = 0; i < rows.size(); i++) {
+            TextView r = rows.get(i);
+            r.setNextFocusUpId(rows.get(Math.max(0, i - 1)).getId());
+            r.setNextFocusDownId(rows.get(Math.min(rows.size() - 1, i + 1)).getId());
+            r.setNextFocusLeftId(r.getId());
+            r.setNextFocusRightId(r.getId());
+        }
+        pw.setOutsideTouchable(true);
+        pw.setElevation(dp(16));
+        pw.setOnDismissListener(() -> anchor.requestFocus());
+        pw.showAtLocation(anchor, Gravity.CENTER, 0, 0);
+        rows.get(0).requestFocus();
     }
 
     /** Worker thread: recently used launcher apps, newest first. */
@@ -957,6 +1055,7 @@ public class MainActivity extends Activity {
                 .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
                 .setComponent(app.component)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)));
+        card.setOnLongClickListener(v -> { showTileActions(v, app); return true; });
         card.setOnFocusChangeListener((v, has) -> {
             float s = has ? (inDock ? 1.12f : 1.1f) : 1f;
             v.animate().scaleX(s).scaleY(s).translationZ(has ? dp(14) : 0)
@@ -1131,10 +1230,24 @@ public class MainActivity extends Activity {
         if (np) {
             View down = lastDockFocusId != View.NO_ID ? findViewById(lastDockFocusId) : null;
             if (down == null && d > 0) down = dockCards.get(d - 1);
+            int downId = down != null ? down.getId() : topId;
+            boolean hasButtons = npButtons != null && npButtons.getVisibility() == View.VISIBLE;
             nowPlayingRow.setNextFocusUpId(topId);
-            nowPlayingRow.setNextFocusDownId(down != null ? down.getId() : topId);
+            nowPlayingRow.setNextFocusDownId(downId);
             nowPlayingRow.setNextFocusLeftId(nowPlayingRow.getId());
-            nowPlayingRow.setNextFocusRightId(nowPlayingRow.getId());
+            nowPlayingRow.setNextFocusRightId(hasButtons ? npPrev.getId() : nowPlayingRow.getId());
+            if (hasButtons) {
+                npPrev.setNextFocusLeftId(nowPlayingRow.getId());
+                npPrev.setNextFocusRightId(npPlay.getId());
+                npPlay.setNextFocusLeftId(npPrev.getId());
+                npPlay.setNextFocusRightId(npNext.getId());
+                npNext.setNextFocusLeftId(npPlay.getId());
+                npNext.setNextFocusRightId(npNext.getId());
+                for (TextView b : new TextView[]{npPrev, npPlay, npNext}) {
+                    b.setNextFocusUpId(topId);
+                    b.setNextFocusDownId(downId);
+                }
+            }
         }
         for (int i = 0; i < rc; i++) {
             View c = recentCards.get(i);
@@ -1211,8 +1324,11 @@ public class MainActivity extends Activity {
             if (t.isPassthroughInput() && !t.isHidden(this)) inputs.add(t);
         }
         Collections.sort(inputs, (x, y) -> inputLabel(x).compareToIgnoreCase(inputLabel(y)));
+        String current = Settings.Global.getString(getContentResolver(), "com.realtek.tv_current_input_id");
         for (TvInputInfo t : inputs) {
-            rows.add(inputRow(inputLabel(t), () -> {
+            String label = inputLabel(t);
+            if (current != null && current.equals(t.getId())) label = "• " + label;
+            rows.add(inputRow(label, () -> {
                 Intent i = new Intent(Intent.ACTION_VIEW, TvContract.buildChannelUriForPassthroughInput(t.getId()));
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 if (!launch(i)) openPackage(inputPickerPkg);
@@ -1291,12 +1407,13 @@ public class MainActivity extends Activity {
             }
         }
         if (playing != null) { bindNowPlaying(playing); return; }
+        // A live paused session still has working transport controls, so prefer it over history.
+        if (paused != null) { bindNowPlaying(paused); return; }
 
         WatchItem last = newestHistory();
         long ageMs = last == null ? Long.MAX_VALUE : System.currentTimeMillis() - last.engagedAt;
         // Right after leaving an app its session is already gone; keep showing what it was.
         if (last != null && ageMs <= 30L * 60 * 1000) { stopNowPlaying(); renderHistory(last); return; }
-        if (paused != null) { bindNowPlaying(paused); return; }
         if (last != null && ageMs <= 24L * 3600 * 1000) { stopNowPlaying(); renderHistory(last); return; }
         hideNowPlaying();
     }
@@ -1348,8 +1465,11 @@ public class MainActivity extends Activity {
         npSpeed = 0f;
         npUpdatedAt = 0;
         tickNowPlaying();
+        npButtons.setVisibility(View.GONE);
+        cover.setVisibility(View.GONE);
         nowPlayingRow.setVisibility(View.VISIBLE);
         wireFocus();
+        if (getCurrentFocus() == null) nowPlayingRow.requestFocus();
     }
 
     private void bindNowPlaying(MediaController c) {
@@ -1389,6 +1509,15 @@ public class MainActivity extends Activity {
             npUpdatedAt = ps.getLastPositionUpdateTime();
         }
         npDuration = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
+        boolean playing = ps != null && ps.getState() == PlaybackState.STATE_PLAYING;
+        npButtons.setVisibility(View.VISIBLE);
+        npPlay.setText(playing ? "⏸" : "▶");
+        if (playing && art != null) {
+            cover.setCover(art);
+            cover.setVisibility(View.VISIBLE);
+        } else {
+            cover.setVisibility(View.GONE);
+        }
         nowPlayingRow.setVisibility(View.VISIBLE);
         wireFocus();
         tickNowPlaying();
@@ -1425,6 +1554,7 @@ public class MainActivity extends Activity {
     private void hideNowPlaying() {
         handler.removeCallbacks(npTick);
         if (nowPlayingRow != null) nowPlayingRow.setVisibility(View.GONE);
+        if (cover != null) cover.setVisibility(View.GONE);
         wireFocus();
     }
 
@@ -1611,6 +1741,49 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- helpers
 
+    /** Small pill button for the now-playing card's transport controls. */
+    private TextView npButton(String label, int which) {
+        TextView b = text(10, "sans-serif-medium", 0xE6FFFFFF);
+        b.setText(label);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        b.setFocusable(true);
+        b.setId(View.generateViewId());
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(14));
+        bg.setColor(0x33FFFFFF);
+        b.setBackground(bg);
+        b.setOnClickListener(v -> transport(which));
+        b.setOnFocusChangeListener((v, has) -> {
+            bg.setColor(has ? 0xF2FFFFFF : 0x33FFFFFF);
+            b.setTextColor(has ? 0xFF111111 : 0xE6FFFFFF);
+        });
+        return b;
+    }
+
+    /** 0 = previous, 1 = play/pause, 2 = next. */
+    private void transport(int which) {
+        if (npController == null) return;
+        MediaController.TransportControls t = npController.getTransportControls();
+        if (t == null) return;
+        if (which == 0) {
+            t.skipToPrevious();
+        } else if (which == 2) {
+            t.skipToNext();
+        } else {
+            PlaybackState ps = npController.getPlaybackState();
+            if (ps != null && ps.getState() == PlaybackState.STATE_PLAYING) t.pause();
+            else t.play();
+        }
+    }
+
+    /** Opens the Google Assistant voice overlay. */
+    private void launchVoice() {
+        if (launch(new Intent(Intent.ACTION_VOICE_COMMAND))) return;
+        launch(new Intent("android.intent.action.ASSIST"));
+    }
+
     private boolean launch(Intent i) {
         try {
             if (!i.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1676,7 +1849,42 @@ public class MainActivity extends Activity {
             showInputs(pills.get(0));
             return true;
         }
+        // The tuner key no longer has a handler (globalkeyhandler is disabled): use it for Inputs.
+        if ((e.getKeyCode() == KeyEvent.KEYCODE_GUIDE || e.getKeyCode() == KeyEvent.KEYCODE_TV)
+                && e.getAction() == KeyEvent.ACTION_UP && pills.size() > 1) {
+            showInputs(pills.get(1));
+            return true;
+        }
         return super.dispatchKeyEvent(e);
+    }
+
+    /** Backdrop while media plays: cover art pinned left at full height, fading into the dark right. */
+    static final class CoverView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private Bitmap bmp;
+        CoverView(Context c) { super(c); }
+        void setCover(Bitmap b) { bmp = b; invalidate(); }
+        @Override protected void onDraw(Canvas c) {
+            c.drawColor(0xFF0A0A0A);
+            if (bmp == null || bmp.isRecycled() || getWidth() <= 0 || getHeight() <= 0) return;
+            float scale = getHeight() / (float) bmp.getHeight();
+            float dw = bmp.getWidth() * scale, dh = getHeight();
+            float maxW = getWidth() * 0.62f;
+            if (dw > maxW) {
+                scale = maxW / bmp.getWidth();
+                dw = maxW;
+                dh = bmp.getHeight() * scale;
+            }
+            float top = (getHeight() - dh) / 2f;
+            c.drawBitmap(bmp, null, new RectF(0, top, dw, top + dh), paint);
+            float fadeStart = dw * 0.58f;
+            if (fadeStart < dw) {
+                Paint gp = new Paint();
+                gp.setShader(new LinearGradient(fadeStart, 0, dw, 0,
+                        0x000A0A0A, 0xFF0A0A0A, Shader.TileMode.CLAMP));
+                c.drawRect(fadeStart, 0, dw, getHeight(), gp);
+            }
+        }
     }
 
     /** Thin rounded progress line for the now-playing card. */
