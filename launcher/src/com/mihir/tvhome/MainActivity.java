@@ -173,11 +173,13 @@ public class MainActivity extends Activity {
     private CoverView cover;
     private Bitmap coverBitmap;
     private boolean coverWanted;
-    private static final long COVER_DELAY_MS = 400;
+    private static final long COVER_DELAY_MS = 400;      // show: quick fade in
+    private static final long COVER_HIDE_DELAY_MS = 1200; // hide: tolerate track-change transients
     private static final long COVER_FADE_MS = 700;
     /** Debounced show/hide so a quick pause/play does not flash the backdrop. */
     private final Runnable coverSync = () -> {
         if (cover == null) return;
+        cover.animate().cancel();
         if (coverWanted) {
             if (coverBitmap == null) return;
             cover.setCover(coverBitmap);
@@ -202,6 +204,7 @@ public class MainActivity extends Activity {
             coverWanted = true;
             coverBitmap = bm;
             handler.removeCallbacks(coverSync);
+            cover.animate().cancel();
             cover.setCover(bm);
             cover.setAlpha(1f);
             return;
@@ -209,7 +212,7 @@ public class MainActivity extends Activity {
         coverWanted = show;
         if (bm != null) coverBitmap = bm;
         handler.removeCallbacks(coverSync);
-        handler.postDelayed(coverSync, COVER_DELAY_MS);
+        handler.postDelayed(coverSync, show ? COVER_DELAY_MS : COVER_HIDE_DELAY_MS);
     }
     private MediaController npController;
     private String npPackage;
@@ -1575,7 +1578,9 @@ public class MainActivity extends Activity {
             npUpdatedAt = ps.getLastPositionUpdateTime();
         }
         npDuration = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
-        boolean playing = ps != null && ps.getState() == PlaybackState.STATE_PLAYING;
+        int st = ps == null ? PlaybackState.STATE_NONE : ps.getState();
+        // Buffering is still "playing" for the backdrop: a track change must not flash it off.
+        boolean playing = st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING;
         npPlaying = playing;
         npButtons.setVisibility(View.VISIBLE);
         npPlay.setKind(playing ? MediaIcon.PLAYING : MediaIcon.PLAY);
