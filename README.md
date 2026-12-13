@@ -51,6 +51,8 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 
 | Path | What it is |
 |---|---|
+| [docs/REPLICATE.md](docs/REPLICATE.md) | Step-by-step playbook to set up another Android TV the same way, plus 20 traps that cost us time |
+| [docs/PHILIPS-KTC-2K-22GV1.md](docs/PHILIPS-KTC-2K-22GV1.md) | Device record from the Philips/KTC install: profile, config, permissions, 13 packages disabled, measurements, remote-control diagnosis |
 | [PROMPT.md](PROMPT.md) | The prompt for Claude Code / any coding agent |
 | [launcher/](launcher/) | The home screen. 4.7 MB including the wallpapers; plain Android, no background services. The only network use is fetching the cover art URL that the media session declares (Spotify points at a much larger image than the inline bitmap) — it is cached and skipped when offline |
 | [launcher/res/values/config.xml](launcher/res/values/config.xml) | Dock apps, hidden apps, Live TV app, grid columns |
