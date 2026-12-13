@@ -128,15 +128,21 @@ for **video** apps, and `computeProgress()` merges that with any Watch Next rows
 
 - **Wallpaper**: 12 nature photos, 10-minute crossfade.
 - **Cover backdrop**: while media plays, the cover is pinned left at full height, fading into the dark
-  right; 400 ms debounce + 700 ms fade in/out; the sharpest bitmap available (CDN art when declared).
+  right; the sharpest bitmap available (CDN art when declared). Show: 400 ms delay + 700 ms fade;
+  hide: 1.2 s delay + 700 ms fade (tolerates buffering between tracks); **track changes swap the art
+  instantly** while the backdrop is visible. `BUFFERING` counts as playing.
 - **Header**: greeting, clock, date; pills for **voice** (Assistant), **Inputs**, **Wi-Fi** (SSID),
   **Settings**.
-- **Dock**: apps persisted on the device; **long-press a tile** to pin/unpin, open app info, or open.
-  Apps declared in `config.xml` return to their configured position when re-pinned.
-- **Now playing**: art, title (marquee), artist, progress, **prev / play-pause / next** as vector
-  icons. Entering the card from the dock lands on play/pause; card ⇄ controls cycle. Clicking the
+- **Dock**: up to **8** apps, tiles capped at 150 dp (four apps no longer stretch into a tall row),
+  no background band, **left-aligned with the title**. Apps persisted on the device; **long-press a
+  tile** to pin/unpin, open app info, or open (a 9th app shows a toast). Apps declared in
+  `config.xml` return to their configured position when re-pinned.
+- **Now playing**: sits **under the top-right pills**; compact (72 dp art, 13 sp title, 34×26 dp
+  controls). Art, title (marquee), artist, progress, **prev / play-pause / next** as flat vector
+  icons. Entering from the dock or the pills lands on **play/pause**, with the card ring lit and the
+  focused control drawn as a **white pill with a black glyph**; card ⇄ controls cycle. Clicking the
   card opens the playing app. When the session is gone, the card shows the newest history entry with
-  frozen progress.
+  frozen progress and no controls.
 - **Continue watching**: video only, horizontally scrolled, up to 15 titles, title marquee while
   focused, progress line with a dark scrim.
 - **Recents**: up to 5 apps by last use, refreshed on every return to the home.
@@ -144,7 +150,9 @@ for **video** apps, and `computeProgress()` merges that with any Watch Next rows
   discovery.
 - **Inputs menu**: HDMI/AV inputs + Live TV, active input marked with a dot; opened by the Inputs
   pill, the Menu key, or the Guide/TV key.
-- **Focus**: deterministic D-pad chain, remembers the last tile, dock → card → dock item.
+- **Navigation**: `pills ↓ → now playing → dock (last focused card) → in progress → recents → grid`.
+  Down from a control returns to the dock card that was focused before the card was entered. Every
+  row is pinned at the same offset, so repeated Down always scrolls forward (no back-jumps).
 
 ## Restore
 
@@ -194,3 +202,31 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
 - **Verified at source**: n/a (no external rates or legal facts used; Android APIs verified against
   the framework behaviour on the device).
 - **Open / next step**: see "Open / next" above.
+
+### [2026-12-13] UI refinement pass (dock, now playing, navigation)
+
+- **Outcome**: done — implemented and validated locally.
+- **Decisions**:
+  - Dock: cap at 8 tiles and 150 dp per tile, remove the frosted band, align left with the title —
+    the stretch-to-fill row plus the band consumed too much vertical space.
+  - Now playing: move under the top-right pills and compact it (72 dp art, 13 sp title); it becomes
+    the first stop when leaving the pills or the dock, so the controls are reachable without crossing
+    the screen.
+  - Feedback: the card ring lights while the widget is engaged and the focused control is drawn as a
+    white pill with a black glyph.
+- **Learnings (portable)**: yes
+  - A fixed maximum tile width is what keeps a dock row short; equal-weight tiles grow with the
+    inverse of the count.
+  - A track change briefly reports `BUFFERING`/`NONE`; treat `BUFFERING` as playing for ambient art and
+    hide with a longer debounce, or the backdrop flashes off and on.
+  - `nextFocusDownId` set on a parent is not updated when a sibling gains focus; the focus listener
+    must refresh the children's targets too.
+  - A "show the dock when the first grid row is focused" scroll rule makes repeated Down jump
+    backwards; one uniform offset keeps the navigation monotonic.
+- **Gotchas**: the pills' Down target was a legacy fixed middle dock card and skipped the card that
+  now sits under them.
+- **Evidence**: dock band ≈140 px (was ≈180 px), card ≈530×120 (was ≈648×150), screenshots of the ring
+  + white control and of four consecutive Downs moving forward.
+- **Verified at source**: n/a.
+- **Open / next step**: with no remembered dock card yet (fresh start), Down still falls back to the
+  middle dock card.

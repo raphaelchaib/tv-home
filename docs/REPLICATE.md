@@ -169,6 +169,9 @@ the stock launcher's promo customizer, factory test apps, the built-in browser, 
 
 - [ ] Home pressed inside a third-party app returns here, with focus kept.
 - [ ] Down walks: dock → continue watching → recents → all apps, and Up walks back.
+- [ ] From the pills, Down enters the now playing (play/pause) and then the dock card focused before.
+- [ ] Repeated Down never jumps backwards.
+- [ ] Pause hides the cover backdrop with a fade; a track change swaps the art instantly.
 - [ ] Inputs menu lists the HDMI/AV inputs and Live TV (proves the `<queries>` block).
 - [ ] Wi-Fi pill shows the SSID (proves the location grant).
 - [ ] Now playing appears with art and controls while something plays; pause hides the cover backdrop.
