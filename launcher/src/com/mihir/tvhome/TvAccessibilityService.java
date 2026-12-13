@@ -22,7 +22,13 @@ public class TvAccessibilityService extends AccessibilityService {
 
     static volatile TvAccessibilityService instance;
 
-    @Override protected void onServiceConnected() { instance = this; }
+    @Override protected void onServiceConnected() {
+        instance = this;
+        // Remember that the owner granted this once: the launcher uses it to put the service back
+        // if the system drops it (this TV forgets it on force-stop) and never to enable anything
+        // the owner did not enable first.
+        getSharedPreferences("ai", MODE_PRIVATE).edit().putBoolean("accessibility", true).apply();
+    }
 
     @Override public void onDestroy() { instance = null; super.onDestroy(); }
 

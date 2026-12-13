@@ -34,6 +34,8 @@ CMDS=(
   "pm grant com.mihir.tvhome android.permission.ACCESS_FINE_LOCATION"
   "appops set com.mihir.tvhome GET_USAGE_STATS allow"
   "pm grant com.mihir.tvhome android.permission.READ_TV_LISTINGS"
+  # Only so the launcher can put its own accessibility service back after a force-stop.
+  "pm grant com.mihir.tvhome android.permission.WRITE_SECURE_SETTINGS"
   "cmd notification allow_listener com.mihir.tvhome/.MediaListenerService"
   "cmd package set-home-activity --user 0 com.mihir.tvhome/.MainActivity"
   "pm disable-user --user 0 $STOCK_LAUNCHER"
@@ -66,9 +68,10 @@ if [ -n "$ADB_BIN" ]; then
     printf '$ %s\n' "$c"
     "${ADB[@]}" shell "$c" || echo "  (failed: $c)"
   done
-  if printf '%s' "$ACC_BEFORE" | grep -q 'com.mihir.tvhome/.TvAccessibilityService'; then
+  if [ "${ENABLE_ACCESSIBILITY:-0}" = "1" ] || printf '%s' "$ACC_BEFORE" | grep -q 'com\.mihir\.tvhome'; then
     printf '$ restoring accessibility service\n'
-    printf '%s\n' "settings put secure enabled_accessibility_services $ACC_BEFORE" \
+    ACC_NEXT="${ACC_BEFORE:-com.mihir.tvhome/com.mihir.tvhome.TvAccessibilityService}"
+    printf '%s\n' "settings put secure enabled_accessibility_services $ACC_NEXT" \
       "settings put secure accessibility_enabled 1" | while read -r c; do
       "${ADB[@]}" shell "$c" || echo "  (failed: $c)"
     done

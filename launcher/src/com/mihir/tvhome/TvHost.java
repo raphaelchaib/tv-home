@@ -206,16 +206,22 @@ public final class TvHost implements McpServer.Host {
         MediaSessionManager msm = (MediaSessionManager)
                 ctx.getSystemService(Context.MEDIA_SESSION_SERVICE);
         if (msm == null) return null;
+        MediaController idle = null;
         try {
             List<MediaController> list = msm.getActiveSessions(
                     new ComponentName(ctx, MediaListenerService.class));
             for (MediaController c : list) {
                 PlaybackState ps = c.getPlaybackState();
-                if (ps != null && (ps.getState() == PlaybackState.STATE_PLAYING
-                        || ps.getState() == PlaybackState.STATE_PAUSED)) return c;
+                if (ps == null) continue;
+                if (ps.getState() == PlaybackState.STATE_PLAYING
+                        || ps.getState() == PlaybackState.STATE_PAUSED) return c;
+                // Suspended streamers keep a metadata-bearing session in state NONE; its transport
+                // controls still work, so report it rather than claiming nothing is open.
+                if (idle == null && c.getMetadata() != null
+                        && c.getMetadata().getDescription().getTitle() != null) idle = c;
             }
         } catch (SecurityException ignored) { }
-        return null;
+        return idle;
     }
 
     private static String stateName(int st) {

@@ -131,6 +131,8 @@ public class MainActivity extends Activity {
                 }
             };
     private final List<View> dockCards = new ArrayList<>();
+    private String pendingFocusPkg;
+    private int npRetries;
     private final List<View> gridCards = new ArrayList<>();
     private final List<View> recentCards = new ArrayList<>();
     private final List<View> progressCards = new ArrayList<>();
@@ -157,7 +159,7 @@ public class MainActivity extends Activity {
     static final int WATCH_MAX = 15;
     private TextView greeting, clock, ampm, date, title, wifiPill, appsLabel, weatherView, settingsPill;
     private String weatherCity, weatherText;
-    private long weatherFetchedAt;
+    private long weatherFetchedWall;   // wall clock: the cache must survive a reboot
     private boolean bingEnabled;
     private String bingDay;
     private String photosFolder;
@@ -290,6 +292,7 @@ public class MainActivity extends Activity {
         android.content.pm.ChangedPackages cp = getPackageManager().getChangedPackages(0);
         if (cp != null) packageSeq = cp.getSequenceNumber();
         rebuildAppsNow();
+        handler.postDelayed(this::restoreAccessibilityIfNeeded, 3000);
         SharedPreferences mcpSp = getSharedPreferences("mcp", MODE_PRIVATE);
         if (mcpSp.getBoolean("enabled", false) && !McpService.isRunning()) {
             handler.postDelayed(() -> startMcp(false), 1200);
@@ -328,12 +331,17 @@ public class MainActivity extends Activity {
             else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
         } else if (bingEnabled) {
             handler.removeCallbacks(bingLoad);
-            handler.postDelayed(bingLoad, 1500); // let the first frames settle
+            // Today's photo is already on disk most of the time: show it now. Only the first run of
+            // the day waits, and that wait is what keeps the cold start free of network work.
+            java.io.File cachedBing = new java.io.File(getFilesDir(), "bing_" + bingDayStamp() + ".jpg");
+            handler.postDelayed(bingLoad, cachedBing.length() > 0 ? 0 : 1500);
         } else if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
         else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
+        npRetries = 0;
         refreshNowPlaying();
         refreshDynamicRows();
         updateSettingsPill();
+        applyWeatherCache();
         handler.removeCallbacks(weatherLoad);
         handler.postDelayed(weatherLoad, 2500);
     }
@@ -342,6 +350,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(rotateWallpaper);
+        handler.removeCallbacks(weatherLoad);   // no network while another app is in front
         unregisterReceiver(tick);
         if (inputsPopup != null) inputsPopup.dismiss();
         stopNowPlaying();
@@ -877,6 +886,18 @@ public class MainActivity extends Activity {
         requestAppsRebuild();
     }
 
+    /** Move a dock entry one slot; the rebuild puts focus back on the tile that moved. */
+    private void moveDock(App app, int delta) {
+        int i = dockPinned.indexOf(app.pkg);
+        int j = i + delta;
+        if (i < 0 || j < 0 || j >= dockPinned.size()) return;
+        java.util.Collections.swap(dockPinned, i, j);
+        getSharedPreferences("dock", MODE_PRIVATE).edit()
+                .putString("pinned", TextUtils.join(",", dockPinned)).apply();
+        pendingFocusPkg = app.pkg;
+        requestAppsRebuild();
+    }
+
     private void openAppInfo(App app) {
         launch(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:" + app.pkg)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -896,13 +917,29 @@ public class MainActivity extends Activity {
         PopupWindow pw = new PopupWindow(list, dp(300), -2, true);
         boolean pinned = dockPinned.contains(app.pkg);
         List<TextView> rows = new ArrayList<>();
+        if (pinned) {
+            int at = dockPinned.indexOf(app.pkg);
+            rows.add(inputRow("Mover para a esquerda", at > 0 ? () -> moveDock(app, -1) : null));
+            rows.add(inputRow("Mover para a direita",
+                    at >= 0 && at < dockPinned.size() - 1 ? () -> moveDock(app, 1) : null));
+        }
         rows.add(inputRow(pinned ? "Remover do dock" : "Fixar no dock", () -> toggleDock(app)));
         rows.add(inputRow("Informações do app", () -> openAppInfo(app)));
         rows.add(inputRow("Abrir", () -> openPackage(app.pkg)));
         for (TextView r : rows) {
-            r.setOnClickListener(v -> { pw.dismiss(); ((Runnable) r.getTag()).run(); });
+            r.setOnClickListener(v -> {
+                pw.dismiss();
+                Runnable action = (Runnable) r.getTag();
+                if (action != null) action.run();
+            });
+            if (r.getTag() == null) {           // edge of the dock: shown, but not reachable
+                r.setAlpha(0.35f);
+                r.setFocusable(false);
+            }
             list.addView(r, new LinearLayout.LayoutParams(-1, dp(40)));
         }
+        int firstEnabled = 0;
+        while (firstEnabled < rows.size() && !rows.get(firstEnabled).isFocusable()) firstEnabled++;
         for (int i = 0; i < rows.size(); i++) {
             TextView r = rows.get(i);
             r.setNextFocusUpId(rows.get(Math.max(0, i - 1)).getId());
@@ -914,7 +951,7 @@ public class MainActivity extends Activity {
         pw.setElevation(dp(16));
         pw.setOnDismissListener(() -> anchor.requestFocus());
         pw.showAtLocation(anchor, Gravity.CENTER, 0, 0);
-        rows.get(0).requestFocus();
+        rows.get(Math.min(firstEnabled, rows.size() - 1)).requestFocus();
     }
 
     /** Worker thread: recently used launcher apps, newest first. */
@@ -1036,6 +1073,12 @@ public class MainActivity extends Activity {
         wireFocus();
 
         if (!dock.isEmpty()) { title.setText(dock.get(0).label); setGlow(dock.get(0).color); }
+        if (pendingFocusPkg != null) {
+            for (int i = 0; i < dock.size() && i < dockCards.size(); i++) {
+                if (dock.get(i).pkg.equals(pendingFocusPkg)) { dockCards.get(i).requestFocus(); break; }
+            }
+            pendingFocusPkg = null;
+        }
         View last = lastFocusedId == View.NO_ID ? null : findViewById(lastFocusedId);
         if (last != null) last.requestFocus();
         else if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();
@@ -1517,7 +1560,8 @@ public class MainActivity extends Activity {
                 // Notification-listener access not granted yet: fall through to the history.
             }
         }
-        MediaController playing = null, paused = null;
+        WatchItem last = newestHistory();
+        MediaController playing = null, paused = null, idle = null, idleOther = null;
         if (sessions != null) {
             for (MediaController c : sessions) {
                 PlaybackState ps = c.getPlaybackState();
@@ -1526,18 +1570,46 @@ public class MainActivity extends Activity {
                 if (st == PlaybackState.STATE_PLAYING) { playing = c; break; }
                 if (paused == null && (st == PlaybackState.STATE_PAUSED
                         || st == PlaybackState.STATE_BUFFERING)) paused = c;
+                // A streamer that was suspended (or restored after a reboot) keeps its session with
+                // state NONE while publishing metadata, and its transport controls still work. That
+                // is a live card with buttons, so it beats the frozen history entry.
+                if (st == PlaybackState.STATE_NONE && c.getMetadata() != null
+                        && c.getMetadata().getDescription().getTitle() != null) {
+                    if (last != null && c.getPackageName().equals(last.pkg)) idle = c;
+                    else if (idleOther == null) idleOther = c;
+                }
             }
         }
         if (playing != null) { bindNowPlaying(playing); return; }
         // A live paused session still has working transport controls, so prefer it over history.
         if (paused != null) { bindNowPlaying(paused); return; }
+        if (idle == null) idle = idleOther;
+        if (idle != null) { bindNowPlaying(idle); return; }
 
-        WatchItem last = newestHistory();
         long ageMs = last == null ? Long.MAX_VALUE : System.currentTimeMillis() - last.engagedAt;
         // Right after leaving an app its session is already gone; keep showing what it was.
         if (last != null && ageMs <= 30L * 60 * 1000) { stopNowPlaying(); renderHistory(last); return; }
         if (last != null && ageMs <= 24L * 3600 * 1000) { stopNowPlaying(); renderHistory(last); return; }
         hideNowPlaying();
+    }
+
+    /**
+     * Right after a cold start the notification listener may still be connecting, so the first
+     * refresh finds no session and falls back to history (no transport controls). Look again a few
+     * times instead of leaving a dead card on screen until the next resume.
+     */
+    private final Runnable npRecheck = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || isDestroyed()) return;
+            refreshNowPlaying();
+        }
+    };
+
+    private void scheduleNpRecheck() {
+        if (npRetries >= 8) return;
+        npRetries++;
+        handler.removeCallbacks(npRecheck);
+        handler.postDelayed(npRecheck, 2500);
     }
 
     /** Newest entry of the session history the listener recorded, or null. */
@@ -1594,9 +1666,12 @@ public class MainActivity extends Activity {
         nowPlayingRow.setVisibility(View.VISIBLE);
         wireFocus();
         if (getCurrentFocus() == null) nowPlayingRow.requestFocus();
+        scheduleNpRecheck();
     }
 
     private void bindNowPlaying(MediaController c) {
+        npRetries = 0;
+        handler.removeCallbacks(npRecheck);
         if (npController != c) {
             if (npController != null) {
                 try { npController.unregisterCallback(npCallback); } catch (RuntimeException ignored) { }
@@ -1727,6 +1802,7 @@ public class MainActivity extends Activity {
 
     private void stopNowPlaying() {
         handler.removeCallbacks(npTick);
+        handler.removeCallbacks(npRecheck);
         if (npController != null) {
             try { npController.unregisterCallback(npCallback); } catch (RuntimeException ignored) { }
             npController = null;
@@ -1763,19 +1839,45 @@ public class MainActivity extends Activity {
     private static final long WEATHER_TTL_MS = 30 * 60 * 1000;
 
     /** Open-Meteo under the clock: current temperature plus today's high/low. No API key. */
+    /**
+     * Paints the last known reading straight away, before any network work. Without it the line is
+     * blank until the deferred fetch answers, which reads as "the weather disappeared".
+     */
+    private void applyWeatherCache() {
+        if (weatherText != null || weatherCity.isEmpty() || weatherView == null) return;
+        SharedPreferences sp = getSharedPreferences("weather", MODE_PRIVATE);
+        String cached = sp.getString("text", null);
+        if (cached == null || cached.isEmpty()) return;
+        weatherText = cached;
+        weatherFetchedWall = sp.getLong("at", 0);
+        weatherView.setText(cached);
+        weatherView.setVisibility(View.VISIBLE);
+    }
+
     private void refreshWeather() {
         if (weatherCity.isEmpty()) return;
-        if (weatherText != null && SystemClock.elapsedRealtime() - weatherFetchedAt < WEATHER_TTL_MS) return;
+        applyWeatherCache();
+        if (weatherText != null) {
+            long age = System.currentTimeMillis() - weatherFetchedWall;
+            if (age < WEATHER_TTL_MS) {
+                // Still fresh: try again when it expires, so an idle home does not go stale.
+                handler.removeCallbacks(weatherLoad);
+                handler.postDelayed(weatherLoad, WEATHER_TTL_MS - age + 1000);
+                return;
+            }
+        }
         final String city = weatherCity;
         io.execute(() -> {
             final String txt = fetchWeather(city);
-            if (txt == null) return;
+            if (txt == null) { Log.d("TVHOME", "weather: no data"); return; }
             runOnUiThread(() -> {
                 if (isDestroyed() || weatherView == null) return;
                 weatherText = txt;
-                weatherFetchedAt = SystemClock.elapsedRealtime();
+                weatherFetchedWall = System.currentTimeMillis();
                 weatherView.setText(txt);
                 weatherView.setVisibility(View.VISIBLE);
+                getSharedPreferences("weather", MODE_PRIVATE).edit()
+                        .putString("text", txt).putLong("at", weatherFetchedWall).apply();
             });
         });
     }
@@ -1809,6 +1911,7 @@ public class MainActivity extends Activity {
             double min = daily.getJSONArray("temperature_2m_min").getDouble(0);
             return String.format(Locale.getDefault(), "%.0f° · máx %.0f° / mín %.0f°", now, max, min);
         } catch (Exception e) {
+            Log.d("TVHOME", "weather failed: " + e.getClass().getSimpleName());
             return null;
         }
     }
@@ -1886,6 +1989,29 @@ public class MainActivity extends Activity {
     private void updateSettingsPill() {
         if (settingsPill == null) return;
         settingsPill.setText(McpService.isRunning() ? "⚙  Settings ●" : "⚙  Settings");
+    }
+
+    /**
+     * This TV forgets the accessibility grant when the app is force-stopped, which silently breaks
+     * the screen tools. If the owner enabled it before, put our own component back in the list.
+     * Requires WRITE_SECURE_SETTINGS (granted over ADB); without it this is a no-op.
+     */
+    private void restoreAccessibilityIfNeeded() {
+        if (!getSharedPreferences("ai", MODE_PRIVATE).getBoolean("accessibility", false)) return;
+        final String component = getPackageName() + "/" + TvAccessibilityService.class.getName();
+        try {
+            String cur = Settings.Secure.getString(getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (cur != null && cur.contains(component)) return;
+            String next = (cur == null || cur.isEmpty() || "null".equals(cur))
+                    ? component : cur + ":" + component;
+            Settings.Secure.putString(getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, next);
+            Settings.Secure.putInt(getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            Log.d("TVHOME", "accessibility grant restored");
+        } catch (SecurityException e) {
+            Log.d("TVHOME", "accessibility restore denied: " + e.getClass().getSimpleName());
+        }
     }
 
     private void toast(String text) {
@@ -2047,8 +2173,12 @@ public class MainActivity extends Activity {
     }
 
     /** Bing's photo of the day, cached per date; falls back to the bundled photos when offline. */
+    private static String bingDayStamp() {
+        return new java.text.SimpleDateFormat("yyyyMMdd", Locale.US).format(new java.util.Date());
+    }
+
     private void useBingWallpaper() {
-        final String day = new java.text.SimpleDateFormat("yyyyMMdd", Locale.US).format(new java.util.Date());
+        final String day = bingDayStamp();
         if (day.equals(bingDay)) return;
         bingDay = day;
         io.execute(() -> {
