@@ -29,4 +29,10 @@
 
     <!-- Tiles per row in the grid. -->
     <integer name="columns">5</integer>
+
+    <!-- Weather line under the clock (Open-Meteo, no API key). Empty hides it. -->
+    <string name="weather_city" translatable="false">São Paulo</string>
+
+    <!-- Use Bing's daily photo as the wallpaper instead of the bundled rotation. -->
+    <bool name="bing_wallpaper">true</bool>
 </resources>

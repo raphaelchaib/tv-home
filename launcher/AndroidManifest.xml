@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
     <!-- Used only to fetch the cover art URL declared by the media session (Spotify/YouTube). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Volume control for the MCP tools. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />

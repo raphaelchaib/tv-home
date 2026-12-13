@@ -3,6 +3,7 @@ package com.mihir.tvhome;
 import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.usage.UsageEvents;
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.content.BroadcastReceiver;
@@ -29,6 +30,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadata;
+import android.media.AudioManager;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
@@ -152,7 +154,16 @@ public class MainActivity extends Activity {
     static final long WALLPAPER_INTERVAL_MS = 10 * 60 * 1000;
     /** How many in-progress titles the "continue watching" row keeps around. */
     static final int WATCH_MAX = 15;
-    private TextView greeting, clock, ampm, date, title, wifiPill, appsLabel;
+    private TextView greeting, clock, ampm, date, title, wifiPill, appsLabel, weatherView, settingsPill;
+    private String weatherCity, weatherText;
+    private long weatherFetchedAt;
+    private boolean bingEnabled;
+    private String bingDay;
+
+    // MCP server (AI control over the LAN), off unless the owner long-presses Settings.
+    private McpServer mcp;
+    private static final int MCP_PORT = 8765;
+    private volatile java.util.List<App> appsSnapshot = java.util.Collections.emptyList();
     private int glowColor = 0xFF3A3A3A;
     private ValueAnimator glowAnim;
     private int lastFocusedId = View.NO_ID;
@@ -255,6 +266,8 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         dockApps = getResources().getStringArray(R.array.dock_apps);
         dockPinned.addAll(readPinnedDock());
+        weatherCity = getString(R.string.weather_city).trim();
+        bingEnabled = getResources().getBoolean(R.bool.bing_wallpaper);
         hidden.addAll(Arrays.asList(getResources().getStringArray(R.array.hidden_apps)));
         hidden.add(getPackageName());
         liveTvPkg = getString(R.string.live_tv_package);
@@ -267,6 +280,8 @@ public class MainActivity extends Activity {
         android.content.pm.ChangedPackages cp = getPackageManager().getChangedPackages(0);
         if (cp != null) packageSeq = cp.getSequenceNumber();
         rebuildAppsNow();
+        SharedPreferences mcpSp = getSharedPreferences("mcp", MODE_PRIVATE);
+        if (mcpSp.getBoolean("enabled", false)) handler.post(() -> startMcp(false));
 
         IntentFilter pf = new IntentFilter();
         pf.addAction(Intent.ACTION_PACKAGE_ADDED);
@@ -292,10 +307,13 @@ public class MainActivity extends Activity {
         // Catch installs/removals that happened while another app was in front.
         refreshAppsIfChanged();
         // New photo on return if the current one has been up for the full interval.
-        if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
+        if (bingEnabled) {
+            useBingWallpaper();
+        } else if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
         else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
         refreshNowPlaying();
         refreshDynamicRows();
+        refreshWeather();
     }
 
     @Override
@@ -311,6 +329,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         unregisterReceiver(packages);
         stopNowPlaying();
+        stopMcp();
         handler.removeCallbacks(coverSync);
         io.shutdownNow();
         artPool.shutdownNow();
@@ -580,7 +599,16 @@ public class MainActivity extends Activity {
         date.setPadding(0, 0, dp(16), 0); // letterSpacing is not counted in the measured width
         date.setLetterSpacing(0.22f);
         left.addView(date);
-        for (TextView t : new TextView[]{greeting, clock, ampm, date}) t.setShadowLayer(dp(10), 0, dp(1), 0xB3000000);
+
+        weatherView = text(10, "sans-serif-medium", 0xB3FFFFFF);
+        weatherView.setSingleLine(true);
+        weatherView.setLetterSpacing(0.12f);
+        weatherView.setVisibility(View.GONE);
+        left.addView(weatherView, llp(-2, -2, 0, dp(7), 0, 0));
+
+        for (TextView t : new TextView[]{greeting, clock, ampm, date, weatherView}) {
+            t.setShadowLayer(dp(10), 0, dp(1), 0xB3000000);
+        }
         header.addView(left, new FrameLayout.LayoutParams(dp(420), -2, Gravity.START | Gravity.TOP));
 
         LinearLayout right = new LinearLayout(this);
@@ -592,9 +620,10 @@ public class MainActivity extends Activity {
         inputs.setOnClickListener(v -> showInputs(v));
         wifiPill = pill("Wi-Fi", "◉");
         wifiPill.setOnClickListener(v -> launch(new Intent(Settings.ACTION_WIFI_SETTINGS)));
-        TextView settings = pill("Settings", "⚙");
-        settings.setOnClickListener(v -> launch(new Intent(Settings.ACTION_SETTINGS)));
-        for (TextView p : new TextView[]{voice, inputs, wifiPill, settings}) {
+        settingsPill = pill("Settings", "⚙");
+        settingsPill.setOnClickListener(v -> launch(new Intent(Settings.ACTION_SETTINGS)));
+        settingsPill.setOnLongClickListener(v -> { toggleMcp(); return true; });
+        for (TextView p : new TextView[]{voice, inputs, wifiPill, settingsPill}) {
             right.addView(p, llp(-2, dp(30), dp(10), 0, 0, 0));
             pills.add(p);
         }
@@ -977,6 +1006,9 @@ public class MainActivity extends Activity {
         appByPkg.clear();
         for (App a : dock) appByPkg.put(a.pkg, a);
         for (App a : rest) appByPkg.put(a.pkg, a);
+        List<App> snap = new ArrayList<>(dock);
+        snap.addAll(rest);
+        appsSnapshot = java.util.Collections.unmodifiableList(snap);
         applyRecent(set.recent);
         applyWatch(set.watch);
 
@@ -1706,6 +1738,289 @@ public class MainActivity extends Activity {
         wifiPill.setText("◉  " + name);
     }
 
+    // ---------------------------------------------------------------- weather
+
+    private static final long WEATHER_TTL_MS = 30 * 60 * 1000;
+
+    /** Open-Meteo under the clock: current temperature plus today's high/low. No API key. */
+    private void refreshWeather() {
+        if (weatherCity.isEmpty()) return;
+        if (weatherText != null && SystemClock.elapsedRealtime() - weatherFetchedAt < WEATHER_TTL_MS) return;
+        final String city = weatherCity;
+        io.execute(() -> {
+            final String txt = fetchWeather(city);
+            if (txt == null) return;
+            runOnUiThread(() -> {
+                if (isDestroyed() || weatherView == null) return;
+                weatherText = txt;
+                weatherFetchedAt = SystemClock.elapsedRealtime();
+                weatherView.setText(txt);
+                weatherView.setVisibility(View.VISIBLE);
+            });
+        });
+    }
+
+    private String fetchWeather(String city) {
+        try {
+            SharedPreferences sp = getSharedPreferences("weather", MODE_PRIVATE);
+            Double lat = null, lon = null;
+            if (city.equals(sp.getString("city", ""))) {
+                float la = sp.getFloat("lat", 0f), lo = sp.getFloat("lon", 0f);
+                if (la != 0f && lo != 0f) { lat = (double) la; lon = (double) lo; }
+            }
+            if (lat == null || lon == null) {
+                JSONObject geo = getJson("https://geocoding-api.open-meteo.com/v1/search?count=1&language=pt&format=json&name="
+                        + java.net.URLEncoder.encode(city, "UTF-8"));
+                JSONArray arr = geo.optJSONArray("results");
+                if (arr == null || arr.length() == 0) return null;
+                JSONObject r = arr.getJSONObject(0);
+                lat = r.getDouble("latitude");
+                lon = r.getDouble("longitude");
+                sp.edit().putString("city", city)
+                        .putFloat("lat", lat.floatValue()).putFloat("lon", lon.floatValue()).apply();
+            }
+            JSONObject w = getJson(String.format(Locale.US,
+                    "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+                            + "&current=temperature_2m&daily=temperature_2m_max,temperature_2m_min"
+                            + "&timezone=auto&forecast_days=1", lat, lon));
+            double now = w.getJSONObject("current").getDouble("temperature_2m");
+            JSONObject daily = w.getJSONObject("daily");
+            double max = daily.getJSONArray("temperature_2m_max").getDouble(0);
+            double min = daily.getJSONArray("temperature_2m_min").getDouble(0);
+            return String.format(Locale.getDefault(), "%.0f° · máx %.0f° / mín %.0f°", now, max, min);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private JSONObject getJson(String url) throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(6000);
+        c.setReadTimeout(8000);
+        try (java.io.InputStream in = c.getInputStream()) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return new JSONObject(out.toString("UTF-8"));
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    // ---------------------------------------------------------------- AI control (MCP)
+
+    private final McpServer.Host mcpHost = new McpServer.Host() {
+        @Override public String statusJson() { return mcpStatusJson(); }
+        @Override public String appsJson() { return mcpAppsJson(); }
+        @Override public boolean launch(String pkg) { return openPackageOk(pkg); }
+        @Override public boolean media(String action) { return mcpMedia(action); }
+        @Override public boolean volume(String action, int value) { return mcpVolume(action, value); }
+        @Override public boolean input(String name) { return mcpInput(name); }
+        @Override public void message(String text) {
+            runOnUiThread(() -> android.widget.Toast.makeText(MainActivity.this, text,
+                    android.widget.Toast.LENGTH_LONG).show());
+        }
+    };
+
+    private void toggleMcp() {
+        SharedPreferences sp = getSharedPreferences("mcp", MODE_PRIVATE);
+        if (sp.getBoolean("enabled", false)) {
+            stopMcp();
+            sp.edit().putBoolean("enabled", false).apply();
+        } else {
+            startMcp(true);
+        }
+    }
+
+    private void startMcp(boolean showDialog) {
+        SharedPreferences sp = getSharedPreferences("mcp", MODE_PRIVATE);
+        String token = sp.getString("token", null);
+        if (token == null || token.length() < 16) {
+            token = randomToken();
+            sp.edit().putString("token", token).apply();
+        }
+        String code = String.format(Locale.US, "%06d", new java.util.Random().nextInt(1000000));
+        try {
+            if (mcp == null) mcp = new McpServer();
+            mcp.start(MCP_PORT, token, code, mcpHost);
+            sp.edit().putBoolean("enabled", true).apply();
+            updateSettingsPill();
+            if (showDialog) {
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("Controle por IA (MCP)")
+                        .setMessage("Porta " + MCP_PORT
+                                + "\nCódigo de pareamento: " + code
+                                + "\n\nPOST http://<ip-da-tv>:" + MCP_PORT + "/pair   {\"code\":\"" + code + "\"}"
+                                + "\nDepois: POST /mcp com Authorization: Bearer <token>"
+                                + "\n\nDesligue segurando OK em Settings.")
+                        .setPositiveButton("OK", null)
+                        .show();
+            } else {
+                android.widget.Toast.makeText(this, "MCP ativo · código " + code,
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+        } catch (Exception e) {
+            android.widget.Toast.makeText(this, "MCP indisponível", android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void stopMcp() {
+        if (mcp != null) mcp.stop();
+        updateSettingsPill();
+    }
+
+    private void updateSettingsPill() {
+        if (settingsPill == null) return;
+        boolean on = mcp != null && mcp.isRunning();
+        settingsPill.setText(on ? "⚙  Settings ●" : "⚙  Settings");
+    }
+
+    private static String randomToken() {
+        java.util.Random r = new java.util.Random();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 32; i++) sb.append("0123456789abcdef".charAt(r.nextInt(16)));
+        return sb.toString();
+    }
+
+    private String mcpStatusJson() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("time", new java.text.SimpleDateFormat("HH:mm", Locale.getDefault())
+                    .format(new java.util.Date()));
+            String fg = null;
+            UsageStatsManager usm = (UsageStatsManager) getSystemService(USAGE_STATS_SERVICE);
+            long now = System.currentTimeMillis();
+            if (usm != null) {
+                UsageEvents events = usm.queryEvents(now - 30000, now);
+                UsageEvents.Event ev = new UsageEvents.Event();
+                while (events.hasNextEvent()) {
+                    events.getNextEvent(ev);
+                    if (ev.getEventType() == UsageEvents.Event.ACTIVITY_RESUMED
+                            && !getPackageName().equals(ev.getPackageName())) {
+                        fg = ev.getPackageName();
+                    }
+                }
+            }
+            o.put("foreground", fg == null ? JSONObject.NULL : fg);
+            MediaController c = activeController();
+            if (c != null) {
+                JSONObject m = new JSONObject();
+                m.put("package", c.getPackageName());
+                MediaMetadata md = c.getMetadata();
+                if (md != null && md.getDescription().getTitle() != null) {
+                    m.put("title", md.getDescription().getTitle().toString());
+                }
+                PlaybackState ps = c.getPlaybackState();
+                m.put("state", ps == null ? "none" : stateName(ps.getState()));
+                o.put("media", m);
+            } else {
+                o.put("media", JSONObject.NULL);
+            }
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null) {
+                o.put("volume", am.getStreamVolume(AudioManager.STREAM_MUSIC));
+                o.put("volumeMax", am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+            }
+            return o.toString();
+        } catch (Exception e) {
+            return "error: " + e.getClass().getSimpleName();
+        }
+    }
+
+    private String mcpAppsJson() {
+        try {
+            JSONArray arr = new JSONArray();
+            for (App a : appsSnapshot) {
+                arr.put(new JSONObject().put("package", a.pkg).put("label", a.label));
+            }
+            return arr.toString();
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    private boolean openPackageOk(String pkg) {
+        try {
+            Intent i = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+            if (i == null) i = getPackageManager().getLaunchIntentForPackage(pkg);
+            return i != null && launch(i);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private MediaController activeController() {
+        if (npController != null) return npController;
+        MediaSessionManager msm = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
+        if (msm == null) return null;
+        try {
+            for (MediaController c : msm.getActiveSessions(
+                    new ComponentName(this, MediaListenerService.class))) {
+                PlaybackState ps = c.getPlaybackState();
+                if (ps != null && (ps.getState() == PlaybackState.STATE_PLAYING
+                        || ps.getState() == PlaybackState.STATE_PAUSED)) return c;
+            }
+        } catch (SecurityException ignored) { }
+        return null;
+    }
+
+    private boolean mcpMedia(String action) {
+        MediaController c = activeController();
+        if (c == null || c.getTransportControls() == null) return false;
+        MediaController.TransportControls t = c.getTransportControls();
+        switch (action) {
+            case "play": t.play(); return true;
+            case "pause": t.pause(); return true;
+            case "next": t.skipToNext(); return true;
+            case "previous": t.skipToPrevious(); return true;
+            default: return false;
+        }
+    }
+
+    private boolean mcpVolume(String action, int value) {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return false;
+        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int target;
+        switch (action) {
+            case "mute": target = 0; break;
+            case "level": target = value; break;
+            case "down": target = cur - 1; break;
+            default: target = cur + 1; break;
+        }
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.max(0, Math.min(max, target)), 0);
+        return true;
+    }
+
+    private boolean mcpInput(String name) {
+        TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
+        if (tim == null) return false;
+        String want = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        for (TvInputInfo t : tim.getTvInputList()) {
+            if (!t.isPassthroughInput() || t.isHidden(this)) continue;
+            String label = inputLabel(t).toLowerCase(Locale.ROOT);
+            if (want.isEmpty() || label.contains(want)) {
+                Intent i = new Intent(Intent.ACTION_VIEW,
+                        TvContract.buildChannelUriForPassthroughInput(t.getId()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                return launch(i);
+            }
+        }
+        return false;
+    }
+
+    private static String stateName(int st) {
+        switch (st) {
+            case PlaybackState.STATE_PLAYING: return "playing";
+            case PlaybackState.STATE_PAUSED: return "paused";
+            case PlaybackState.STATE_BUFFERING: return "buffering";
+            case PlaybackState.STATE_STOPPED: return "stopped";
+            default: return "none";
+        }
+    }
+
     // ---------------------------------------------------------------- glow
 
     private void setGlow(int color) {
@@ -1803,6 +2118,74 @@ public class MainActivity extends Activity {
     private void scheduleWallpaper(long delay) {
         handler.removeCallbacks(rotateWallpaper);
         handler.postDelayed(rotateWallpaper, Math.max(1000, delay));
+    }
+
+    /** Bing's photo of the day, cached per date; falls back to the bundled photos when offline. */
+    private void useBingWallpaper() {
+        final String day = new java.text.SimpleDateFormat("yyyyMMdd", Locale.US).format(new java.util.Date());
+        if (day.equals(bingDay)) return;
+        bingDay = day;
+        io.execute(() -> {
+            java.io.File f = new java.io.File(getFilesDir(), "bing_" + day + ".jpg");
+            if (!f.exists() || f.length() == 0) {
+                String url = fetchBingPhotoUrl();
+                if (url != null) downloadTo(url, f);
+            }
+            Bitmap bm = null;
+            if (f.exists() && f.length() > 0) {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inPreferredConfig = Bitmap.Config.RGB_565;
+                bm = BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+            }
+            final Bitmap result0 = bm;
+            if (result0 == null) {
+                runOnUiThread(() -> { if (!isDestroyed()) { bingDay = null; nextWallpaper(); } });
+                return;
+            }
+            final Bitmap result = downscale(result0);
+            runOnUiThread(() -> { if (!isDestroyed()) showWallpaper(result); });
+        });
+    }
+
+    private Bitmap downscale(Bitmap bm) {
+        try {
+            int reqW = getResources().getDisplayMetrics().widthPixels;
+            if (bm != null && bm.getWidth() > reqW * 3 / 2) {
+                int nh = Math.max(1, Math.round(bm.getHeight() * (reqW / (float) bm.getWidth())));
+                Bitmap s = Bitmap.createScaledBitmap(bm, reqW, nh, true);
+                if (s != bm) { bm.recycle(); return s; }
+            }
+        } catch (RuntimeException ignored) { }
+        return bm;
+    }
+
+    private String fetchBingPhotoUrl() {
+        try {
+            JSONObject j = getJson("https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=pt-BR");
+            String u = j.getJSONArray("images").getJSONObject(0).getString("url");
+            return "https://www.bing.com" + u;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void downloadTo(String url, java.io.File f) {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(15000);
+            c.setInstanceFollowRedirects(true);
+            try (java.io.InputStream in = c.getInputStream();
+                 java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            c.disconnect();
+            java.io.File[] old = getFilesDir().listFiles((dir, name) ->
+                    name.startsWith("bing_") && !name.equals(f.getName()));
+            if (old != null) for (java.io.File o : old) o.delete();
+        } catch (Exception ignored) { }
     }
 
     /** Average the banner's vivid pixels, then push saturation so the glow reads as a colour. */
