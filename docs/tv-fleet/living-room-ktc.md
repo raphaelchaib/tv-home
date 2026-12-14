@@ -55,12 +55,17 @@ Until then the "EM ALTA AGORA" row opens the app's login screen.
 
 ## Profiles
 
-**This set does not support Android users/profiles.** `dumpsys user` reports
-`Supports switchable users: false`, `am switch-user 10` fails with
-`Cannot switch to User #10: not supported`, and TvSettings has no user-switch screen (only restricted
-profile creation, which cannot be entered). The "2 contas" in Settings are Google accounts. This is a
-vendor image setting, not a consequence of the launcher swap — the stock launcher could not switch
-users either.
+Two separate things:
+
+- **Android users**: not switchable — `dumpsys user` reports `Supports switchable users: false` and
+  `am switch-user 10` fails with `Cannot switch to User #10: not supported`.
+- **Google TV account profiles**: **available** through the stock launcher's chooser
+  (`com.google.android.apps.tv.launcherx/.profile.chooser.ProfileChooserActivity`). Two accounts are
+  on the TV (`raphachaib@`, `carlosatg@`).
+
+Switching is `tools/profiles.sh` (enable stock launcher → chooser → pick/Back → disable → Home). The
+stock launcher stays **disabled** by default: while enabled it takes HOME on this image (~100 MB PSS)
+regardless of the role holder.
 
 ## Known quirks of this set
 
