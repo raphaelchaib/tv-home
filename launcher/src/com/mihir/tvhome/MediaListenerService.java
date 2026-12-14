@@ -1,6 +1,7 @@
 package com.mihir.tvhome;
 
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.media.MediaMetadata;
@@ -73,6 +74,9 @@ public class MediaListenerService extends NotificationListenerService {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<MediaController> tracked = new ArrayList<>();
+    // Trakt work never runs on the main thread and never blocks the poll.
+    private final java.util.concurrent.ExecutorService trakt =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
     private MediaSessionManager msm;
 
     private final MediaController.Callback cb = new MediaController.Callback() {
@@ -107,6 +111,7 @@ public class MediaListenerService extends NotificationListenerService {
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         untrack();
+        trakt.shutdownNow();
         super.onDestroy();
     }
 
@@ -117,12 +122,17 @@ public class MediaListenerService extends NotificationListenerService {
             List<MediaController> now = msm.getActiveSessions(
                     new ComponentName(this, MediaListenerService.class));
             untrack();
+            boolean anyVideo = false;
             for (MediaController c : now) {
                 if (getPackageName().equals(c.getPackageName())) continue;
                 tracked.add(c);
                 try { c.registerCallback(cb); } catch (RuntimeException ignored) { }
+                MediaMetadata md = c.getMetadata();
+                if (md != null && isVideo(c.getPackageName(), md)) anyVideo = true;
             }
             snapshotAll();
+            if (!anyVideo) scrobble(null, false, 0);
+
         } catch (SecurityException e) {
             Log.d("TVHOME", "active sessions denied");
         }
@@ -164,6 +174,19 @@ public class MediaListenerService extends NotificationListenerService {
             String art = saveArt(md, c.getPackageName() + "|" + title);
             boolean playing = ps.getState() == PlaybackState.STATE_PLAYING;
             upsert(c.getPackageName(), title.toString(), sub == null ? "" : sub.toString(), pos, duration, art, playing);
+            if (duration > 0) scrobble(title.toString(), playing, pos * 100.0 / duration);
+        } catch (RuntimeException ignored) { }
+    }
+
+    /**
+     * Feeds the Trakt state machine (no-op unless the owner linked an account). Trakt only ever sees
+     * the title and the percentage, never the app or the position in bytes.
+     */
+    private void scrobble(String title, boolean playing, double progress) {
+        if (!TraktSync.ready(this)) return;
+        final Context app = getApplicationContext();
+        try {
+            trakt.execute(() -> TraktSync.session(app, title, "video", playing, progress));
         } catch (RuntimeException ignored) { }
     }
 

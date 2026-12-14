@@ -146,6 +146,9 @@ for **video** apps, and `computeProgress()` merges that with any Watch Next rows
 - **Em alta agora**: horizontal poster row from the public Stremio catalogs
   (`cinemeta-catalogs.strem.io`, no account), capped at 14 titles, cached 12 h, 132 dp 2:3 tiles.
   A click opens `stremio://detail/<type>/<imdb_id>`; without Stremio installed it says so.
+- **Trakt (opt-in)**: continue-watching merged with `/sync/playback` (poster from Metahub by IMDb
+  id, real percentage, `paused_at` ordering) and scrobbling from the media-session poll; paired by
+  device code through the MCP tool `trakt_login`. Off unless `trakt.json` exists.
 - **Ask AI**: ✦ pill → speech recogniser (pt-BR) or a typed question → any OpenAI-compatible
   endpoint. Credentials live in `/sdcard/Android/data/com.mihir.tvhome/files/ai.json`, never in the
   repo. The answer is shown and spoken (TTS, pt-BR).
@@ -364,3 +367,36 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
   `dl.strem.io` (official), sha256 `e18a5405bb53e12a903ff477457318b8…`.
 - **Open / next step**: the logged-in half (library / progress) needs the owner's Stremio auth key;
   Jellyfin/Plex rows need those servers; Trakt needs an API application (client id + secret).
+
+### [2026-12-13] Trakt: device login, playback row and scrobbling
+
+- **Outcome**: done and verified end to end against a local mock of the Trakt API (a real account
+  needs the owner's client id/secret); with no `trakt.json` every path degrades to "not configured".
+- **Decisions**:
+  - Device-code OAuth, so the owner types a short code at trakt.tv/activate and no password ever
+    touches the TV; tokens stay in the app's private storage.
+  - Client id/secret in `/sdcard/Android/data/com.mihir.tvhome/files/trakt.json`, never in the repo
+    or the APK (same rule as the Ask AI key).
+  - Scrobbling lives in `MediaListenerService`, which already polls every session, instead of the
+    home screen — the home is not in front while something plays.
+  - The row merges Trakt playback only for titles the local history does not already have, and sorts
+    by `paused_at`, so a stale Trakt entry does not outrank what was just watched here.
+- **Learnings (portable)**: yes
+  - Trakt returns `400 {"error":"authorization_pending"}` while the device code is not approved and
+    `slow_down` when polled too fast; both must be handled or the login appears to fail.
+  - `/sync/playback` has no images: posters come from `images.metahub.space/poster/small/<imdb>/img`.
+  - Logout must clear the cached list, not just the token, or the row keeps showing the previous
+    account's titles (caught in testing).
+  - The device-code poller must run on its own thread: the launcher's IO executor is single-threaded
+    and blocking it for minutes would freeze wallpapers, covers and app discovery.
+- **Gotchas**: `TraktClient.ready()` has to gate the row merge, otherwise a cached list survives a
+  logout.
+- **Evidence**: mock server log — `POST /oauth/device/code`, two `POST /oauth/device/token`
+  (pending → 200), `GET /sync/playback?limit=20` with `Authorization: Bearer` and
+  `trakt-api-key`; screenshot of the row with "The Matrix" at 42% and "Test Show · T1E3"; a click
+  resolved to `com.stremio.one/.tv.MainActivity`; `trakt_status` went `configured:true,
+  linked:false` → `linked:true, items:2` → after logout `items:0` with the row cleared.
+- **Verified at source**: `api.trakt.tv/oauth/device/code` answers `invalid_client` for a fake id
+  (endpoint alive) and the full flow was exercised against the mock on 2026-12-13.
+- **Open / next step**: real account pairing (owner's client id/secret), then check scrobbling with a
+  real video; the TV has no local video session to test with otherwise.

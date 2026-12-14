@@ -240,6 +240,25 @@ Then log in on the TV (QR code / `link.stremio.com/XXXX`). The row's click uses
 Change the catalog in `config.xml`: `stremio_catalog` = `movie/top`, `series/top`,
 `movie/imdbRating`, `series/imdbRating`, `movie/year`, `series/year`.
 
+## 8d. Trakt (optional)
+
+```bash
+# create an API application at https://trakt.tv/oauth/applications/new
+#   redirect URI: urn:ietf:wg:oauth:2.0:oob
+echo '{"client_id":"...","client_secret":"..."}' > /tmp/trakt.json
+adb -s $D push /tmp/trakt.json /sdcard/Android/data/com.mihir.tvhome/files/trakt.json
+adb -s $D shell 'chmod 644 /sdcard/Android/data/com.mihir.tvhome/files/trakt.json'
+```
+
+Pair over MCP (`trakt_login` → code + `https://trakt.tv/activate`), or watch the TV: it shows the
+code. Once linked, "continue watching" gains the Trakt titles and the launcher scrobbles
+`start`/`pause`/`stop` from the active video session. `trakt_logout` removes the tokens.
+
+Field notes: `/sync/playback` returns `paused_at` (UTC ISO), `progress` (0-100) and either a `movie`
+or a `show`+`episode` pair; posters are not part of it, so they come from Metahub by IMDb id. A
+suspended player can sit in `STATE_NONE`, which is why scrobbling is fed by the poll in
+`MediaListenerService` (it already sees every session) and not by the home screen.
+
 ## 9. Record the model
 
 Add `examples/<vendor>-<model>/debloat.txt` and a short note with the profile (SoC, Android version,

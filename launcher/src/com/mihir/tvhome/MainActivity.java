@@ -132,6 +132,12 @@ public class MainActivity extends Activity {
             };
     private final List<View> dockCards = new ArrayList<>();
     private String pendingFocusPkg;
+    private static java.lang.ref.WeakReference<MainActivity> CURRENT;
+
+    /** The running launcher, when there is one; the MCP service uses it to show dialogs. */
+    static MainActivity current() {
+        return CURRENT == null ? null : CURRENT.get();
+    }
     // Ask AI
     private android.speech.SpeechRecognizer recognizer;
     private android.speech.tts.TextToSpeech tts;
@@ -311,6 +317,7 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        CURRENT = new java.lang.ref.WeakReference<>(this);
         setContentView(buildUi());
         android.content.pm.ChangedPackages cp = getPackageManager().getChangedPackages(0);
         if (cp != null) packageSeq = cp.getSequenceNumber();
@@ -374,6 +381,10 @@ public class MainActivity extends Activity {
             handler.removeCallbacks(discoverLoad);
             handler.postDelayed(discoverLoad, 3000);
         }
+        if (TraktSync.ready(this)) {
+            handler.removeCallbacks(traktRefresh);
+            handler.postDelayed(traktRefresh, 4000);
+        }
     }
 
     @Override
@@ -396,6 +407,7 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(coverSync);
         stopVoice();
         if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
+        if (current() == this) CURRENT = null;
         io.shutdownNow();
         artPool.shutdownNow();
         super.onDestroy();
@@ -839,6 +851,35 @@ public class MainActivity extends Activity {
                 all.add(w);
             }
         } catch (Exception ignored) { }
+        // Trakt playback: the same row, but across devices and for apps that expose no session.
+        for (TraktSync.Item t : TraktSync.cachedItems()) {
+            boolean dup = false;
+            for (WatchItem w : all) {
+                if (w.title != null && w.title.equalsIgnoreCase(t.title)) { dup = true; break; }
+            }
+            if (dup) continue;
+            WatchItem w = new WatchItem();
+            w.pkg = "";
+            w.title = t.title;
+            w.sub = t.sub;
+            w.durationMs = 100000;
+            w.positionMs = Math.round(t.progress * 1000);
+            w.engagedAt = t.pausedAt;
+            if (!t.imdb.isEmpty()) {
+                w.intentUri = "stremio://detail/" + ("movie".equals(t.type) ? "movie" : "series")
+                        + "/" + t.imdb;
+                // Metahub poster by IMDb id: without it the tile would be an empty dark card.
+                java.io.File pf = new java.io.File(getFilesDir(), "trakt_" + t.imdb + ".jpg");
+                if (!pf.isFile() || pf.length() == 0) {
+                    downloadTo(StremioClient.posterUrl(t.imdb), pf);
+                }
+                if (pf.length() > 0) {
+                    w.artFile = pf.getName();
+                    w.thumb = loadThumb(w.artFile);
+                }
+            }
+            all.add(w);
+        }
         Map<String, WatchItem> best = new LinkedHashMap<>();
         for (WatchItem w : all) {
             String key = w.pkg + "|" + w.title;
@@ -2446,6 +2487,41 @@ public class MainActivity extends Activity {
     }
 
     /** Opens the Google Assistant voice overlay. */
+    // ---------------------------------------------------------------- trakt
+
+    private final Runnable traktRefresh = () -> io.execute(() -> {
+        TraktSync.refresh(this);
+        runOnUiThread(() -> {
+            if (isDestroyed()) return;
+            refreshDynamicRows();
+        });
+    });
+
+    /** Shows the pairing code; the poller runs in its own thread (see TraktLogin). */
+    void showTraktCode(String code, String url) {
+        runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
+                .setTitle("Conectar ao Trakt")
+                .setMessage("Acesse " + url + "\ne digite o código:\n\n" + code
+                        + "\n\nA TV está aguardando…")
+                .setPositiveButton("OK", null)
+                .show());
+    }
+
+    void onTraktLoginFinished(String result) {
+        runOnUiThread(() -> {
+            if (isFinishedCompat()) return;
+            toast("ok".equals(result) ? "Trakt conectado" : "Trakt: " + result);
+            if ("ok".equals(result)) {
+                TraktSync.invalidate();
+                handler.post(traktRefresh);
+            }
+        });
+    }
+
+    private boolean isFinishedCompat() {
+        return isDestroyed() || isFinishing();
+    }
+
     // ---------------------------------------------------------------- public catalog row (Stremio)
 
     private final Runnable discoverLoad = this::loadDiscoverRow;

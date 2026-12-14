@@ -43,6 +43,9 @@ a new one.
 | `global_action` | `action`: `back｜home｜recents｜notifications` | system navigation |
 | `type_text` | `text` | fill the focused input field |
 | `open_uri` | `uri` | open a title by link (`https`, `spotify:`, app links). `file:`, `content:`, `intent:`, `javascript:`, `data:` and `market:` are refused |
+| `trakt_status` | — | `{configured, linked, items}` |
+| `trakt_login` | — | starts the Trakt device-code pairing, returns `{user_code, url, expires_in}` and shows the code on the TV |
+| `trakt_logout` | — | forgets the tokens and empties the row |
 
 ## Screen control (opt-in accessibility)
 
@@ -94,6 +97,27 @@ curl -s -X POST http://<tv-ip>:8765/mcp \
        "params":{"name":"media","arguments":{"action":"pause"}}}'
 ```
 
+## Trakt (optional)
+
+Nothing is configured by default. Two files in the app's own folder, never in the repository:
+
+```bash
+# 1. API application: https://trakt.tv/oauth/applications/new
+#    redirect URI: urn:ietf:wg:oauth:2.0:oob
+echo '{"client_id":"...","client_secret":"..."}' > /tmp/trakt.json
+adb push /tmp/trakt.json /sdcard/Android/data/com.mihir.tvhome/files/trakt.json
+```
+
+Then `trakt_login` (or the toast the TV shows) gives a short code to type at
+`https://trakt.tv/activate` — the password never reaches the TV. With the account linked:
+
+- the **continue watching** row gains the titles Trakt knows about (across devices, and for apps
+  that expose no media session), with the poster and the real percentage;
+- the notification listener scrobbles `start` / `pause` / `stop` from whatever video session is
+  active. Only the **title and the percentage** are sent.
+
+`trakt_logout` removes the tokens and clears the row.
+
 ## Security model
 
 - Off unless explicitly enabled on the TV; turning it off closes the socket.
@@ -102,6 +126,8 @@ curl -s -X POST http://<tv-ip>:8765/mcp \
 - Tools are limited to what the launcher itself can do. No shell, no file access, no arbitrary
   intent: `set_input` only opens a passthrough input the TV already reports and `open_uri` refuses
   the schemes that can read local data or build an intent.
+- Trakt sends only the title and the progress percentage, only after the owner pairs an account;
+  the client id/secret and the tokens stay on the TV.
 - Screen control is a second, separate opt-in (accessibility). Without it, `read_screen` returns
   `[]` and `click_text`/`type_text` say `error: not found` / `error: no focused field`.
 

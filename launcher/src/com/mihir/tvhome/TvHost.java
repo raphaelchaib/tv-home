@@ -198,6 +198,29 @@ public final class TvHost implements McpServer.Host {
         }
     }
 
+    @Override public String traktStatus() {
+        try {
+            TraktClient.Config c = TraktClient.loadConfig(ctx);
+            return new JSONObject()
+                    .put("configured", c.usable())
+                    .put("linked", TraktClient.linked(ctx))
+                    .put("items", TraktSync.cachedItems().size())
+                    .toString();
+        } catch (Exception e) {
+            return "error: " + e.getClass().getSimpleName();
+        }
+    }
+
+    @Override public String traktLogin() {
+        return TraktLogin.start(ctx);
+    }
+
+    @Override public boolean traktLogout() {
+        TraktClient.logout(ctx);
+        TraktSync.clear();
+        return true;
+    }
+
     @Override public void message(String text) {
         Toast.makeText(ctx, text, Toast.LENGTH_LONG).show();
     }

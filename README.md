@@ -86,6 +86,10 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 - **Em alta agora**: a poster row from the public Stremio catalogs (Cinemeta, no account, cached
   12 h; `stremio_row` / `stremio_catalog`). Clicking a poster opens that title in Stremio through its
   `stremio://detail/<type>/<id>` deep link.
+- **Trakt (opt-in, off without keys)**: the continue-watching row also shows what Trakt knows across
+  devices (poster + real percentage), and the notification listener scrobbles `start`/`pause`/`stop`
+  from the active video session. Credentials live in `trakt.json` on the TV; pairing is by device
+  code, so the password never reaches the TV.
 - **Screensaver**: after 10 idle minutes (`screensaver_minutes`) the photo dims and a large clock
   appears; any key wakes it, and the press that wakes it does not also open an app. The clock nudges
   a few pixels every minute so a static panel does not burn in.
