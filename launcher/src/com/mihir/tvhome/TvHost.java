@@ -198,6 +198,12 @@ public final class TvHost implements McpServer.Host {
         }
     }
 
+    @Override public String profilesStatus() {
+        // Read-only: the modes live in the launcher process; this asks it when it is running.
+        MainActivity a = MainActivity.current();
+        return a == null ? "error: launcher not running" : a.profilesJson();
+    }
+
     @Override public String traktStatus() {
         try {
             TraktClient.Config c = TraktClient.loadConfig(ctx);

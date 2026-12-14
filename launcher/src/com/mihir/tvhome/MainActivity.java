@@ -90,7 +90,11 @@ public class MainActivity extends Activity {
     private final List<String> dockPinned = new ArrayList<>();   // pkg or "folder:<id>"
     private final Map<String, Folder> folders = new LinkedHashMap<>();
     private int folderSeq;
-    private final Set<String> hidden = new HashSet<>();
+    private final Set<String> hidden = new HashSet<>();        // config.xml baseline + active profile
+    private final Set<String> baseHidden = new HashSet<>();    // config.xml + our own package
+    private final Map<String, Profile> profiles = new LinkedHashMap<>();
+    private String activeProfile;
+    private TextView profilesPill;
     private String liveTvPkg, inputPickerPkg;
     private int cols;
 
@@ -105,6 +109,13 @@ public class MainActivity extends Activity {
         boolean folder;
         final List<String> folderPkgs = new ArrayList<>();
         final List<App> folderApps = new ArrayList<>();
+    }
+
+    /** A launcher mode: its own dock, its own hidden apps and an optional 4-digit lock. */
+    static final class Profile {
+        String id, name, pin = "";
+        final List<String> dock = new ArrayList<>();
+        final List<String> hidden = new ArrayList<>();
     }
 
     /** A named group of app packages that occupies one dock slot. */
@@ -321,8 +332,9 @@ public class MainActivity extends Activity {
             int code = KeyEvent.keyCodeFromString(m.substring(0, eq).trim());
             if (code != KeyEvent.KEYCODE_UNKNOWN) keyMap.put(code, m.substring(eq + 1).trim());
         }
-        hidden.addAll(Arrays.asList(getResources().getStringArray(R.array.hidden_apps)));
-        hidden.add(getPackageName());
+        baseHidden.addAll(Arrays.asList(getResources().getStringArray(R.array.hidden_apps)));
+        baseHidden.add(getPackageName());
+        loadProfiles();
         liveTvPkg = getString(R.string.live_tv_package);
         inputPickerPkg = getString(R.string.input_picker_package);
         cols = getResources().getInteger(R.integer.columns);
@@ -331,6 +343,7 @@ public class MainActivity extends Activity {
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         CURRENT = new java.lang.ref.WeakReference<>(this);
         setContentView(buildUi());
+        updateProfilesPill();
         android.content.pm.ChangedPackages cp = getPackageManager().getChangedPackages(0);
         if (cp != null) packageSeq = cp.getSequenceNumber();
         rebuildAppsNow();
@@ -726,6 +739,14 @@ public class MainActivity extends Activity {
         right.setClipChildren(false);
         TextView ask = pill("IA", "✦");
         ask.setOnClickListener(v -> askAi());
+        TextView perfis = pill("", "");
+        perfis.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_person, 0, 0, 0);
+        perfis.setCompoundDrawablePadding(dp(7));
+        perfis.setCompoundDrawableTintList(new android.content.res.ColorStateList(
+                new int[][]{ { android.R.attr.state_focused }, {} },
+                new int[]{ 0xFF111111, 0xE6FFFFFF }));
+        perfis.setOnClickListener(v -> showProfiles());
+        profilesPill = perfis;
         TextView voice = pill("", "🎤");
         voice.setOnClickListener(v -> launchVoice());
         TextView inputs = pill("Inputs", "⇥");
@@ -736,7 +757,7 @@ public class MainActivity extends Activity {
         settingsPill = pill("Settings", "⚙");
         settingsPill.setOnClickListener(v -> launch(new Intent(Settings.ACTION_SETTINGS)));
         settingsPill.setOnLongClickListener(v -> { toggleMcp(); return true; });
-        for (TextView p : new TextView[]{ask, voice, inputs, wifiPill, settingsPill}) {
+        for (TextView p : new TextView[]{ask, voice, perfis, inputs, wifiPill, settingsPill}) {
             right.addView(p, llp(-2, dp(30), dp(10), 0, 0, 0));
             pills.add(p);
         }
@@ -1086,6 +1107,286 @@ public class MainActivity extends Activity {
         requestAppsRebuild();
     }
 
+    // ---------------------------------------------------------------- launcher profiles (modes)
+
+    private static final String PROFILES_PREFS = "profiles";
+
+    /** Loads the modes from prefs; the first run turns the current state into "Principal". */
+    private void loadProfiles() {
+        profiles.clear();
+        SharedPreferences sp = getSharedPreferences(PROFILES_PREFS, MODE_PRIVATE);
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(sp.getString("data", "{}"));
+            activeProfile = o.optString("active", "");
+            org.json.JSONObject map = o.optJSONObject("profiles");
+            if (map != null) {
+                for (java.util.Iterator<String> it = map.keys(); it.hasNext(); ) {
+                    String id = it.next();
+                    org.json.JSONObject j = map.optJSONObject(id);
+                    if (j == null) continue;
+                    Profile p = new Profile();
+                    p.id = id;
+                    p.name = j.optString("name", id);
+                    p.pin = j.optString("pin", "");
+                    readPkgList(j.optJSONArray("dock"), p.dock);
+                    readPkgList(j.optJSONArray("hidden"), p.hidden);
+                    profiles.put(id, p);
+                }
+            }
+        } catch (Exception ignored) { }
+        if (profiles.isEmpty()) {
+            Profile p = new Profile();
+            p.id = "p1";
+            p.name = "Principal";
+            p.dock.addAll(dockPinned);          // whatever config.xml + the dock prefs gave us
+            profiles.put(p.id, p);
+            activeProfile = p.id;
+            saveProfiles();
+        }
+        if (!profiles.containsKey(activeProfile)) activeProfile = profiles.keySet().iterator().next();
+        applyProfile();
+    }
+
+    private void readPkgList(org.json.JSONArray arr, List<String> into) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            String v = arr.optString(i, "");
+            if (!v.isEmpty()) into.add(v);
+        }
+    }
+
+    /** Puts the active mode's dock and hidden list in place. */
+    private void applyProfile() {
+        Profile p = profiles.get(activeProfile);
+        if (p == null) return;
+        dockPinned.clear();
+        dockPinned.addAll(p.dock);
+        hidden.clear();
+        hidden.addAll(baseHidden);
+        hidden.addAll(p.hidden);
+        updateProfilesPill();
+    }
+
+    private void updateProfilesPill() {
+        if (profilesPill == null) return;
+        Profile p = profiles.get(activeProfile);
+        profilesPill.setText(p == null ? "Perfis" : p.name);
+    }
+
+    /** Persists every mode; the active one takes the dock as it is right now. */
+    private void saveProfiles() {
+        try {
+            Profile cur = profiles.get(activeProfile);
+            if (cur != null) {
+                cur.dock.clear();
+                cur.dock.addAll(dockPinned);
+            }
+            org.json.JSONObject map = new org.json.JSONObject();
+            for (Profile p : profiles.values()) {
+                org.json.JSONArray dock = new org.json.JSONArray();
+                for (String d : p.dock) dock.put(d);
+                org.json.JSONArray hid = new org.json.JSONArray();
+                for (String h : p.hidden) hid.put(h);
+                map.put(p.id, new org.json.JSONObject()
+                        .put("name", p.name).put("pin", p.pin)
+                        .put("dock", dock).put("hidden", hid));
+            }
+            getSharedPreferences(PROFILES_PREFS, MODE_PRIVATE).edit()
+                    .putString("data", new org.json.JSONObject()
+                            .put("active", activeProfile).put("profiles", map).toString())
+                    .apply();
+        } catch (Exception ignored) { }
+        updateProfilesPill();
+    }
+
+    /** Read-only view of the modes, used by the MCP tool `profiles_status`. */
+    String profilesJson() {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (Profile p : profiles.values()) {
+                arr.put(new org.json.JSONObject()
+                        .put("id", p.id)
+                        .put("name", p.name)
+                        .put("active", p.id.equals(activeProfile))
+                        .put("locked", !p.pin.isEmpty())
+                        .put("dock", p.dock.size())
+                        .put("hidden", new org.json.JSONArray(p.hidden)));
+            }
+            return new org.json.JSONObject()
+                    .put("active", activeProfile).put("profiles", arr).toString();
+        } catch (Exception e) {
+            return "error: " + e.getClass().getSimpleName();
+        }
+    }
+
+    private void showProfiles() {
+        List<View> rows = new ArrayList<>();
+        for (final Profile p : profiles.values()) {
+            boolean active = p.id.equals(activeProfile);
+            rows.add(inputRow((active ? "✓  " : "     ") + p.name, () -> switchProfile(p.id)));
+        }
+        rows.add(inputRow("Novo perfil…", this::newProfile));
+        Profile cur = profiles.get(activeProfile);
+        if (cur != null) {
+            rows.add(inputRow("Renomear \"" + cur.name + "\"", () -> renameProfile(cur)));
+            rows.add(inputRow(cur.pin.isEmpty() ? "Definir PIN" : "Alterar/remover PIN",
+                    () -> setPin(cur)));
+            rows.add(inputRow("Apps ocultos…", this::showHiddenApps));
+            if (profiles.size() > 1) rows.add(inputRow("Remover perfil…", this::showRemoveProfile));
+        }
+        showMenuRows(rows, profilesPill);
+    }
+
+    private void switchProfile(String id) {
+        Profile p = profiles.get(id);
+        if (p == null || id.equals(activeProfile)) return;
+        if (!p.pin.isEmpty()) { promptPin(p); return; }
+        doSwitchProfile(id);
+    }
+
+    private void doSwitchProfile(String id) {
+        saveProfiles();                  // the outgoing mode keeps the dock as it is
+        activeProfile = id;
+        applyProfile();
+        saveProfiles();
+        requestAppsRebuild();
+        Profile p = profiles.get(id);
+        toast("Perfil: " + (p == null ? id : p.name));
+    }
+
+    private void promptPin(Profile target) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        input.setHint("PIN de 4 dígitos");
+        input.setTextColor(0xFFFFFFFF);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(target.name)
+                .setView(input)
+                .setPositiveButton("Entrar", (d, w) -> {
+                    if (target.pin.equals(input.getText().toString().trim())) doSwitchProfile(target.id);
+                    else toast("PIN incorreto");
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void newProfile() {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Nome do perfil");
+        input.setTextColor(0xFFFFFFFF);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Novo perfil")
+                .setMessage("Começa com o dock atual; os apps ocultos deste perfil não são copiados.")
+                .setView(input)
+                .setPositiveButton("Criar", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) return;
+                    Profile p = new Profile();
+                    p.id = "p" + (profiles.size() + 1) + "-" + System.currentTimeMillis() % 1000;
+                    p.name = name;
+                    saveProfiles();
+                    p.dock.addAll(dockPinned);
+                    profiles.put(p.id, p);
+                    activeProfile = p.id;
+                    applyProfile();
+                    saveProfiles();
+                    requestAppsRebuild();
+                    toast("Perfil " + name + " criado");
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void renameProfile(Profile p) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setText(p.name);
+        input.setTextColor(0xFFFFFFFF);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Nome do perfil")
+                .setView(input)
+                .setPositiveButton("Salvar", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) return;
+                    p.name = name;
+                    saveProfiles();
+                    requestAppsRebuild();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private void setPin(Profile p) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("4 dígitos (vazio remove)");
+        input.setText(p.pin);
+        input.setTextColor(0xFFFFFFFF);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("PIN de " + p.name)
+                .setView(input)
+                .setPositiveButton("Salvar", (d, w) -> {
+                    String pin = input.getText().toString().trim();
+                    if (!pin.isEmpty() && pin.length() != 4) { toast("Use 4 dígitos"); return; }
+                    p.pin = pin;
+                    saveProfiles();
+                    toast(pin.isEmpty() ? "PIN removido" : "PIN definido");
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    /** You cannot delete the mode you are in, so the list offers the others. */
+    private void showRemoveProfile() {
+        List<View> rows = new ArrayList<>();
+        for (final Profile p : profiles.values()) {
+            if (p.id.equals(activeProfile)) continue;
+            rows.add(inputRow("Remover " + p.name, () -> {
+                profiles.remove(p.id);
+                saveProfiles();
+                requestAppsRebuild();
+                toast("Perfil " + p.name + " removido");
+            }));
+        }
+        if (rows.isEmpty()) { toast("Nenhum outro perfil"); return; }
+        showMenuRows(rows, profilesPill);
+    }
+
+    /** Hides the app in the active mode only — the mode's own "not for this person". */
+    private void hideInProfile(App app) {
+        Profile p = profiles.get(activeProfile);
+        if (p == null) return;
+        if (!p.hidden.contains(app.pkg)) p.hidden.add(app.pkg);
+        hidden.add(app.pkg);
+        saveProfiles();
+        requestAppsRebuild();
+        toast(app.label + " oculto em " + p.name);
+    }
+
+    private void showHiddenApps() {
+        Profile p = profiles.get(activeProfile);
+        if (p == null) return;
+        List<View> rows = new ArrayList<>();
+        for (final String pkg : new ArrayList<>(p.hidden)) {
+            String label = pkg;
+            try {
+                label = String.valueOf(getPackageManager()
+                        .getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0)));
+            } catch (Exception ignored) { }
+            final String shown = label;
+            rows.add(inputRow("Mostrar " + shown, () -> {
+                p.hidden.remove(pkg);
+                hidden.remove(pkg);
+                saveProfiles();
+                requestAppsRebuild();
+            }));
+        }
+        if (rows.isEmpty()) { toast("Nada oculto neste perfil"); return; }
+        showMenuRows(rows, profilesPill);
+    }
+
     // ---------------------------------------------------------------- dock folders
 
     private View dockMenuAnchor;
@@ -1263,6 +1564,7 @@ public class MainActivity extends Activity {
                 if (!folders.isEmpty()) rows.add(inputRow("Mover para pasta", () -> addToFolder(app)));
             }
             rows.add(inputRow(pinned ? "Remover do dock" : "Fixar no dock", () -> toggleDock(app)));
+            if (!pinned) rows.add(inputRow("Ocultar neste perfil", () -> hideInProfile(app)));
             rows.add(inputRow("Informações do app", () -> openAppInfo(app)));
             rows.add(inputRow("Abrir", () -> openPackage(app.pkg)));
         }

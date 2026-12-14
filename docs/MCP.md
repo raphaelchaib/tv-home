@@ -43,6 +43,7 @@ a new one.
 | `global_action` | `action`: `back｜home｜recents｜notifications` | system navigation |
 | `type_text` | `text` | fill the focused input field |
 | `open_uri` | `uri` | open a title by link (`https`, `spotify:`, app links). `file:`, `content:`, `intent:`, `javascript:`, `data:` and `market:` are refused |
+| `profiles_status` | — | launcher modes: active one, dock size, hidden apps, PIN |
 | `trakt_status` | — | `{configured, linked, items}` |
 | `trakt_login` | — | starts the Trakt device-code pairing, returns `{user_code, url, expires_in}` and shows the code on the TV |
 | `trakt_logout` | — | forgets the tokens and empties the row |

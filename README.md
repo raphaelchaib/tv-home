@@ -61,6 +61,7 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 | [tools/tv.py](tools/tv.py) | Pure-Python ADB client: shell, batch, screenshots, chunked APK push |
 | [tools/find-tv.sh](tools/find-tv.sh) | Finds Android TVs on your Wi-Fi |
 | [tools/type.sh](tools/type.sh) | Type into the TV's on-screen keyboard from your laptop (`tools/type.sh` alone prompts hidden, for passwords) |
+| [tools/profiles.command](tools/profiles.command) | Double-click (macOS) shortcut for `tools/profiles.sh`: open the Google TV account chooser and return to the fast launcher |
 | [tools/profiles.sh](tools/profiles.sh) | Open the Google TV profile/account chooser and put the fast launcher back as HOME afterwards |
 | [tools/disable.sh](tools/disable.sh), [tools/restore.sh](tools/restore.sh) | Apply / undo a debloat list |
 | [examples/](examples/) | Debloat lists per TV model |
@@ -96,7 +97,12 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 - **Dock folders**: a folder occupies one dock slot and shows up to four member icons; opening it
   lists the apps (hold OK to take one out), and the menu renames or dissolves it. Stored on the TV
   with the dock order.
-- **Google TV profiles**: `tools/profiles.sh` opens the stock profile chooser (Raphael / carlosatg /
+- **Perfis (modos)**: each mode has its own dock and its own hidden apps, plus an optional 4-digit
+  PIN. The **Perfis** pill (top right, shows the active name) switches, creates, renames and locks
+  them; hold OK on any grid app → *Ocultar neste perfil*. Hidden apps disappear from the grid, the
+  recents and the continue-watching rows of that mode only. An MCP tool (`profiles_status`) reports
+  the modes read-only.
+- **Google TV profiles**: `tools/profiles.command` (double-click on macOS) or `tools/profiles.sh` opens the stock profile chooser (Raphael / carlosatg /
   add account), waits while you pick one, then disables the stock launcher again. It is a script
   rather than a button on purpose: while `com.google.android.apps.tv.launcherx` is enabled this
   vendor always resolves HOME to it, so the launcher cannot host the chooser and stay in front

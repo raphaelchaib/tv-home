@@ -35,6 +35,7 @@ public final class McpServer {
         boolean global(String action);
         boolean type(String text);
         boolean openUri(String uri);
+        String profilesStatus();
         String traktStatus();
         String traktLogin();
         boolean traktLogout();
@@ -236,6 +237,7 @@ public final class McpServer {
             list.put(tool("open_uri", "Open a title by URI (https or an app link). "
                     + "file:, content:, intent: and javascript: are refused.",
                     pkgSchema("uri")));
+            list.put(tool("profiles_status", "Launcher modes: active one, dock size, hidden apps, PIN"));
             list.put(tool("trakt_status", "Trakt: configured? linked? how many playback items"));
             list.put(tool("trakt_login", "Start the Trakt device-code pairing; returns the code "
                     + "and the URL the owner must visit"));
@@ -322,6 +324,8 @@ public final class McpServer {
                     return host.type(args.optString("text")) ? "ok" : "error: no focused field";
                 case "open_uri":
                     return host.openUri(args.optString("uri")) ? "ok" : "error: cannot open uri";
+                case "profiles_status":
+                    return host.profilesStatus();
                 case "trakt_status":
                     return host.traktStatus();
                 case "trakt_login":

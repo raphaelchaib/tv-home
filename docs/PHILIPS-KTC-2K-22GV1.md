@@ -509,3 +509,28 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
 - **Gotchas**: waiting for the chooser to appear before watching for it to close — the first poll
   runs before it is on screen and the script would disable the package underneath the user.
 - **Verified at source**: n/a.
+
+### [2026-12-13] Launcher modes ("perfis") and the profile shortcut
+
+- **Outcome**: done — a second mode was created, an app hidden in it, the PIN prompt verified with a
+  wrong and a right code, and the mode removed; the TV was left with the single "Principal" mode.
+  `tools/profiles.command` (double-click) opens the Google TV account chooser and restores HOME.
+- **Decisions**:
+  - A mode is its **own dock + hidden set + optional 4-digit PIN**; the active mode is persisted and
+    its dock is snapshotted on every switch, so the two never bleed into each other.
+  - Hiding is per mode and filtered at app-resolution time, which is why the recents and
+    continue-watching rows follow automatically (they are built from the resolved app map).
+  - PIN prompts on switching *into* a locked mode; the code is stored in the launcher's prefs
+    (mode separation, not a security boundary — stated in the docs).
+  - Profile management lives in the Perfis pill menu (switch, new, rename, PIN, hidden apps, remove).
+- **Learnings (portable)**: yes
+  - **`read_screen` only returns visible nodes.** After scrolling to the grid the header and the
+    pills are simply absent, so "not in the list" is not evidence that an app is hidden. Add a
+    read-only state tool (`profiles_status`) and assert on that instead.
+  - "Remove this profile" aimed at the **active** profile can never succeed (it is refused), which
+    makes the action dead; offer a list of the *other* profiles instead.
+  - Per-mode hidden lists interact well with the existing pipeline only because hidden apps are
+    removed before the rows are computed; filtering later would leave ghost entries in recents.
+- **Gotchas**: a mode with an empty dock looks like a broken home — new modes copy the current dock.
+- **Open / next step**: per-mode wallpapers/measurements are not implemented; the profile data lives
+  in one prefs JSON (`profiles`), easy to export into the fleet record later.
