@@ -3,6 +3,13 @@
 Everything applied to this specific TV: profile, configuration, permissions, debloat, measurements,
 the remote-control diagnosis, and what is still open. Written 2026-12-13.
 
+> **Status 2026-12-14 — back to the stock Google TV launcher.** The custom launcher was uninstalled
+> and HOME returned to `com.google.android.apps.tv.launcherx`; the debloat was kept (12 packages
+> disabled, see `examples/ktc-philips-2k-22gv1/debloat.txt`). Reasons: on this firmware the remote's
+> **Input** and **Settings** keys, and the **Google TV account profiles**, are routed through the
+> stock launcher — see the last two Learning Records. Everything below that describes the custom
+> launcher (features, MCP, measurements) is the record of that phase and is not active on the TV now.
+
 ## Profile
 
 | Item | Value |
@@ -534,3 +541,44 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
 - **Gotchas**: a mode with an empty dock looks like a broken home — new modes copy the current dock.
 - **Open / next step**: per-mode wallpapers/measurements are not implemented; the profile data lives
   in one prefs JSON (`profiles`), easy to export into the fleet record later.
+
+### [2026-12-14] Revert to the stock Google TV launcher, debloat kept
+
+- **Outcome**: done — custom launcher (`com.mihir.tvhome`) uninstalled; HOME + role back to
+  `com.google.android.apps.tv.launcherx`; `com.realtek.globalkeyhandler` re-enabled; accessibility
+  setting cleared; notification listener gone with the package. **12 packages disabled** (the
+  debloat, updated list in `examples/ktc-philips-2k-22gv1/debloat.txt`). Verified after a reboot:
+  home is launcherx, Input key opens `SelectInputActivity`, Settings key opens the Google TV quick
+  panel.
+- **Why**: the remote's **Input** and **Settings** buttons did nothing with the custom launcher,
+  and the **Google TV profiles** (Raphael / carlosatg) are features of the stock launcher.
+- **Root cause (portable, and the reason no launcher can fix it from inside an app)**: on this
+  Realtek/KTC firmware the framework intercepts the special remote keys **before apps and before
+  the accessibility key filter**:
+  - `KEYCODE_TV_INPUT` → `GLOBAL_BUTTON` broadcast → system-uid `com.realtek.globalkeyhandler`
+    (`RtkGlobalKeyReceiver`, "handleSevenKey") → explicit resend to
+    `com.realtek.tv/.receiver.GlobalKeyReceiver` → it checks the top activity and only for
+    `com.google.android.apps.tv.launcherx` starts `com.android.tv.action.VIEW_INPUTS`
+    (`com.google.android.tv.inputplayer/.switcher.SelectInputActivity`). With any other top package
+    it does nothing.
+  - `KEYCODE_SETTINGS` → `TvNotificationPanel` (TvSystemUI) resolves
+    `android.app.action.TOGGLE_NOTIFICATION_HANDLER_PANEL` → `launcherx/.dashboard.DashboardHandler`
+    (the Google TV quick panel). The handler must hold/require `STATUS_BAR_SERVICE`; a third-party
+    activity is not picked.
+  - Both handlers are dead while the stock launcher is disabled or `globalkeyhandler` is disabled —
+    disabling `globalkeyhandler` was in our debloat list and must be removed from it on this model.
+- **Debloat kept** (12): ACR (`tv.anoki.acr.anokiacroptin`), partner customizer, store mode, feedback
+  consent + Google feedback, partner setup, googletvremotepairer sample, tvfactory,
+  `com.google.android.tungsten.setupwraith`, Vewd browser, electronic manual. Re-enabled:
+  `launcherx` and `globalkeyhandler`.
+- **Learnings (portable)**: yes
+  - Check where the vendor routes the remote's special keys before promising them in a custom
+    launcher: on Realtek/KTC sets they never reach third-party apps.
+  - `pm list packages -d` after uninstalling the custom launcher is the honest state; the a11y
+    `enabled_accessibility_services` entry must be cleared by hand (`settings put secure ... ""`).
+  - `adb shell uninstall` does not exist on this TV (`inaccessible or not found`); use
+    `adb uninstall <pkg>` from the host.
+- **Verified at source**: device, after `adb reboot`; screenshots of the launcher home, the quick
+  panel after `KEYCODE_SETTINGS`, and `SelectInputActivity` after `KEYCODE_TV_INPUT`.
+- **Open / next step**: debloat review with the owner (optional additions), Stremio left installed
+  for the owner's account.

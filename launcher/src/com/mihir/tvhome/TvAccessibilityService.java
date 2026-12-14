@@ -34,6 +34,7 @@ public class TvAccessibilityService extends AccessibilityService {
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
 
+
     @Override public void onInterrupt() { }
 
     /** Visible text/descriptions with bounds; capped so the payload stays small. */

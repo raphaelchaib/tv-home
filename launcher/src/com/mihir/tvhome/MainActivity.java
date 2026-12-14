@@ -95,6 +95,24 @@ public class MainActivity extends Activity {
     private final Map<String, Profile> profiles = new LinkedHashMap<>();
     private String activeProfile;
     private TextView profilesPill;
+    private boolean resumed;
+    private static final String ACTION_SHOW_INPUTS = "com.mihir.tvhome.SHOW_INPUTS";
+
+    /**
+     * The vendor framework turns the remote's special keys into a GLOBAL_BUTTON broadcast instead
+     * of delivering them to apps. The stock helper re-sent it to the tuner; we answer the Input key
+     * ourselves so it opens the Inputs menu from anywhere (home or an HDMI input).
+     */
+    private final BroadcastReceiver globalKeys = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            KeyEvent ev = i == null ? null : i.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+            if (ev == null) return;
+            Log.d("TVHOME", "gkey " + ev.getKeyCode() + " act=" + ev.getAction());
+            if (ev.getKeyCode() == KeyEvent.KEYCODE_TV_INPUT && ev.getAction() == KeyEvent.ACTION_UP) {
+                openInputsFromKey();
+            }
+        }
+    };
     private String liveTvPkg, inputPickerPkg;
     private int cols;
 
@@ -344,6 +362,10 @@ public class MainActivity extends Activity {
         CURRENT = new java.lang.ref.WeakReference<>(this);
         setContentView(buildUi());
         updateProfilesPill();
+        registerReceiver(globalKeys, new IntentFilter("android.intent.action.GLOBAL_BUTTON"));
+        if (ACTION_SHOW_INPUTS.equals(getIntent().getAction())) {
+            handler.postDelayed(this::openInputsMenu, 300);
+        }
         android.content.pm.ChangedPackages cp = getPackageManager().getChangedPackages(0);
         if (cp != null) packageSeq = cp.getSequenceNumber();
         rebuildAppsNow();
@@ -364,6 +386,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         IntentFilter tf = new IntentFilter(Intent.ACTION_TIME_TICK);
         tf.addAction(Intent.ACTION_TIME_CHANGED);
         tf.addAction(Intent.ACTION_TIMEZONE_CHANGED);
@@ -415,6 +438,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
         handler.removeCallbacks(rotateWallpaper);
         handler.removeCallbacks(weatherLoad);   // no network while another app is in front
         handler.removeCallbacks(idleCheck);
@@ -427,6 +451,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         unregisterReceiver(packages);
+        try { unregisterReceiver(globalKeys); } catch (RuntimeException ignored) { }
         stopNowPlaying();
         // McpService is deliberately left running: that is what makes screen control work.
         handler.removeCallbacks(coverSync);
@@ -449,6 +474,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && ACTION_SHOW_INPUTS.equals(intent.getAction())) {
+            handler.postDelayed(this::openInputsMenu, 200);
+        }
         // Home pressed while already home: jump back to the first dock app.
         if (inputsPopup != null) inputsPopup.dismiss();
         if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();
@@ -1169,8 +1198,10 @@ public class MainActivity extends Activity {
 
     private void updateProfilesPill() {
         if (profilesPill == null) return;
+        // With a single mode there is nothing to choose, so the pill keeps the feature's name; the
+        // real profile names appear on it only when there is more than one to switch between.
         Profile p = profiles.get(activeProfile);
-        profilesPill.setText(p == null ? "Perfis" : p.name);
+        profilesPill.setText(p == null || profiles.size() <= 1 ? "Perfis" : p.name);
     }
 
     /** Persists every mode; the active one takes the dock as it is right now. */
@@ -1217,6 +1248,20 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             return "error: " + e.getClass().getSimpleName();
         }
+    }
+
+    /** Input key: open the Inputs menu here, or bring the launcher forward to show it. */
+    private void openInputsFromKey() {
+        if (resumed) runOnUiThread(this::openInputsMenu);
+        else startActivity(new Intent(this, MainActivity.class)
+                .setAction(ACTION_SHOW_INPUTS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
+
+    private void openInputsMenu() {
+        if (inputsPill == null) return;
+        inputsPill.requestFocus();
+        showInputs(inputsPill);
     }
 
     private void showProfiles() {
@@ -1292,6 +1337,7 @@ public class MainActivity extends Activity {
                     activeProfile = p.id;
                     applyProfile();
                     saveProfiles();
+                    updateProfilesPill();
                     requestAppsRebuild();
                     toast("Perfil " + name + " criado");
                 })
@@ -1346,6 +1392,7 @@ public class MainActivity extends Activity {
             rows.add(inputRow("Remover " + p.name, () -> {
                 profiles.remove(p.id);
                 saveProfiles();
+                updateProfilesPill();
                 requestAppsRebuild();
                 toast("Perfil " + p.name + " removido");
             }));
@@ -3572,6 +3619,8 @@ public class MainActivity extends Activity {
             case "assist":
                 launchVoice();
                 return true;
+            case "settings":
+                return launch(new Intent(Settings.ACTION_SETTINGS));
             case "home":
                 scroll.smoothScrollTo(0, 0);
                 if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();

@@ -9,6 +9,12 @@ Claude Code with one prompt, or do it by hand with the scripts here.
 On a 2 GB TCL Google TV this disabled 25 bloat apps and cut the home screen's memory use from
 192 MB to 83 MB. Everything is reversible: packages are disabled, never uninstalled.
 
+> **Philips/KTC TV in this fork:** after a month of the custom launcher the owner returned it to the
+> **stock Google TV launcher with the debloat kept** (the remote's Input/Settings keys and the Google
+> TV profiles are routed through the stock launcher on that firmware). See
+> [docs/PHILIPS-KTC-2K-22GV1.md](docs/PHILIPS-KTC-2K-22GV1.md) and
+> [examples/ktc-philips-2k-22gv1/debloat.txt](examples/ktc-philips-2k-22gv1/debloat.txt).
+
 ## Do it with Claude Code (easiest)
 
 1. On the TV: Settings → System → About → press OK on **Build** 7 times → back → Developer options

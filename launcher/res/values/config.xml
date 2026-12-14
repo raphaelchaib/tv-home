@@ -56,9 +56,13 @@
     <!-- Full-screen clock over the photo after N idle minutes; 0 disables it. -->
     <integer name="screensaver_minutes">10</integer>
 
-    <!-- Remote remapper: "KEYCODE=action". action: app:<package> | inputs | assist | home.
-         Example: <item>KEYCODE_TV=app:com.netflix.ninja</item> -->
+    <!-- Remote remapper: "KEYCODE=action". action: app:<package> | inputs | settings | assist | home.
+         KEYCODE_TV_INPUT is the remote's Input button and KEYCODE_SETTINGS its Settings button. -->
     <string-array name="key_map">
         <item>KEYCODE_TV=inputs</item>
+        <item>KEYCODE_TV_INPUT=inputs</item>
+        <item>KEYCODE_GUIDE=inputs</item>
+        <item>KEYCODE_MENU=inputs</item>
+        <item>KEYCODE_SETTINGS=settings</item>
     </string-array>
 </resources>

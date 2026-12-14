@@ -14,13 +14,13 @@ this page is the operational record: what is on the TV and how to put it back.
 | panel | 1920×1080 physical, render override 1280×720 | `wm size` / `wm density` |
 | connection | `192.168.0.75:5555` (DHCP — re-read before every session) | `adb devices -l` |
 | stock HOME | `com.google.android.apps.tv.launcherx/.home.HomeActivity` | `resolve-activity … HOME` before the takeover |
-| launcher | `com.mihir.tvhome` **1.5** (`versionCode` 5) — release `v0.6.0` | `dumpsys package com.mihir.tvhome` |
-| config profile | repo `launcher/res/values/config.xml` (reference device: no per-device override) | — |
-| debloat list | [`examples/ktc-philips-2k-22gv1/debloat.txt`](../../examples/ktc-philips-2k-22gv1/debloat.txt), 13 packages | `pm list packages -d \| wc -l` → 13 |
-| MCP | **on** (`:8765`, bearer token stored on the device, code shown on the TV) | `curl http://192.168.0.75:8765/` |
-| accessibility | **on** — `com.mihir.tvhome/com.mihir.tvhome.TvAccessibilityService` | `settings get secure enabled_accessibility_services` |
-| measurements | PSS **28–53 MB** (bitmap-dependent), Java heap **2.3–3.6 MB**, cold start **168–197 ms**, idle **0 frames** | `dumpsys meminfo`, `logcat -b events`, `dumpsys gfxinfo` |
-| last verified | **2026-12-13** (1.5, launcher modes + profile shortcut) | this session |
+| launcher | **stock Google TV** `com.google.android.apps.tv.launcherx/.home.HomeActivity` (custom launcher uninstalled 2026-12-14) | `cmd package resolve-activity -a android.intent.action.MAIN -c android.intent.category.HOME` |
+| config profile | none (stock launcher); debloat: `examples/ktc-philips-2k-22gv1/debloat.txt` | — |
+| debloat list | [`examples/ktc-philips-2k-22gv1/debloat.txt`](../../examples/ktc-philips-2k-22gv1/debloat.txt), **12 packages** | `pm list packages -d \| wc -l` → 12 |
+| MCP | **off** (server uninstalled with the custom launcher) | port 8765 closed |
+| accessibility | **off** (service uninstalled, setting cleared) | `settings get secure enabled_accessibility_services` → empty |
+| measurements | n/a (stock launcher; custom launcher figures kept in the learning records) | — |
+| last verified | **2026-12-14** (stock launcher restored, debloat 12, keys working, reboot test) | this session |
 
 ## Grants applied (repeat after every reinstall)
 
