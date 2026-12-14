@@ -188,6 +188,28 @@ for **video** apps, and `computeProgress()` merges that with any Watch Next rows
   Down from a control returns to the dock card that was focused before the card was entered. Every
   row is pinned at the same offset, so repeated Down always scrolls forward (no back-jumps).
 
+## Profiles (Google TV accounts)
+
+There are **two different things** on this set:
+
+- **Android users**: not switchable. `dumpsys user` says `Supports switchable users: false` and
+  `am switch-user 10` fails with `Cannot switch to User #10: not supported`. The leftover
+  `UserInfo{10:new_user}` never runs.
+- **Google TV account profiles**: **they exist and work**. The stock launcher owns them
+  (`com.google.android.apps.tv.launcherx/.profile.chooser.ProfileChooserActivity`, exported, plus
+  `AccountModeContentProvider`/`DeviceModeContentProvider` and the managed-profile delegate). Two
+  Google accounts are on the TV (`raphachaib@`, `carlosatg@`), which is what "2 contas" in Settings
+  meant.
+
+The chooser opens standalone, but the package has to be **enabled**, and while it is enabled this
+image always resolves HOME to the stock launcher (priority 2; role holder and
+`cmd package set-home-activity` are not enough — tested). Leaving it enabled costs ~100 MB of PSS
+and takes HOME back.
+
+So the supported way to switch profiles without giving up the fast launcher is
+`tools/profiles.sh`: it enables the package, opens the chooser, waits for the pick (or Back), then
+disables the package, re-sets our HOME and presses Home.
+
 ## Restore
 
 ```bash
@@ -462,3 +484,28 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
 - **Open / next step**: if the owner wants separation per person on this TV, the only honest options
   are a launcher-level "mode" (its own dock/hidden list, optionally PIN-gated) or the Android TV
   restricted profile, which this vendor image also cannot enter.
+
+### [2026-12-13] Correction: the Google TV profile chooser does exist (Android users do not)
+
+- **Outcome**: done — the chooser was opened on the device (screenshot: "Escolha uma conta" with
+  Raphael / carlosatg / Adicionar conta) and `tools/profiles.sh` was written and tested end to end
+  (chooser open → Back → package disabled → our HOME back, no crash).
+- **Correction to the previous record**: "profiles never existed" was too broad. What is unavailable
+  is **Android user switching** (`Supports switchable users: false`); the **account-profile chooser**
+  lives in the stock Google TV launcher and works.
+- **Decisions**:
+  - Keep the stock launcher **disabled** by default (HOME + ~100 MB saved) and switch profiles with a
+    script instead: enable → chooser → wait → disable → Home.
+  - Do not put a "Perfis" button in the launcher: it cannot enable a package without
+    `CHANGE_COMPONENT_ENABLED_STATE`, and while the package is enabled it takes HOME anyway.
+- **Learnings (portable)**: yes
+  - `pm enable <stock launcher>` makes the vendor's HOME resolution pick it again **even when**
+    `cmd role get-role-holders` reports our package and `set-home-activity` returned Success; the only
+    reliable way back is `pm disable-user`.
+  - `pm disable-user --user 0 <pkg>/<activity>` on the stock launcher's HOME activity is rejected
+    (Binder exception) — component-level disabling does not work as a middle ground.
+  - The chooser is exported only for `com.google.android.gms.account.ProfilePickerDelegation`, which
+    does **not** resolve standalone; the explicit component does.
+- **Gotchas**: waiting for the chooser to appear before watching for it to close — the first poll
+  runs before it is on screen and the script would disable the package underneath the user.
+- **Verified at source**: n/a.

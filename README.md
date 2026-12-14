@@ -61,6 +61,7 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 | [tools/tv.py](tools/tv.py) | Pure-Python ADB client: shell, batch, screenshots, chunked APK push |
 | [tools/find-tv.sh](tools/find-tv.sh) | Finds Android TVs on your Wi-Fi |
 | [tools/type.sh](tools/type.sh) | Type into the TV's on-screen keyboard from your laptop (`tools/type.sh` alone prompts hidden, for passwords) |
+| [tools/profiles.sh](tools/profiles.sh) | Open the Google TV profile/account chooser and put the fast launcher back as HOME afterwards |
 | [tools/disable.sh](tools/disable.sh), [tools/restore.sh](tools/restore.sh) | Apply / undo a debloat list |
 | [examples/](examples/) | Debloat lists per TV model |
 
@@ -95,6 +96,11 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 - **Dock folders**: a folder occupies one dock slot and shows up to four member icons; opening it
   lists the apps (hold OK to take one out), and the menu renames or dissolves it. Stored on the TV
   with the dock order.
+- **Google TV profiles**: `tools/profiles.sh` opens the stock profile chooser (Raphael / carlosatg /
+  add account), waits while you pick one, then disables the stock launcher again. It is a script
+  rather than a button on purpose: while `com.google.android.apps.tv.launcherx` is enabled this
+  vendor always resolves HOME to it, so the launcher cannot host the chooser and stay in front
+  (~100 MB of PSS and a HOME hijack are the cost of leaving it enabled).
 - **Screensaver**: after 10 idle minutes (`screensaver_minutes`) the photo dims and a large clock
   appears; any key wakes it, and the press that wakes it does not also open an app. The clock nudges
   a few pixels every minute so a static panel does not burn in.
