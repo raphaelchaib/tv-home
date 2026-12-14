@@ -87,7 +87,9 @@ public class MainActivity extends Activity {
 
     // Dock, hidden apps, Live TV and grid width come from res/values/config.xml.
     private String[] dockApps;
-    private final List<String> dockPinned = new ArrayList<>();
+    private final List<String> dockPinned = new ArrayList<>();   // pkg or "folder:<id>"
+    private final Map<String, Folder> folders = new LinkedHashMap<>();
+    private int folderSeq;
     private final Set<String> hidden = new HashSet<>();
     private String liveTvPkg, inputPickerPkg;
     private int cols;
@@ -99,6 +101,16 @@ public class MainActivity extends Activity {
         Drawable art;
         boolean isBanner;
         int color;
+        // A dock folder is an entry too, so it travels through the same tile pipeline.
+        boolean folder;
+        final List<String> folderPkgs = new ArrayList<>();
+        final List<App> folderApps = new ArrayList<>();
+    }
+
+    /** A named group of app packages that occupies one dock slot. */
+    static final class Folder {
+        String id, name;
+        final List<String> pkgs = new ArrayList<>();
     }
 
     /** One Watch Next entry: a title the user stopped part-way through. */
@@ -816,8 +828,27 @@ public class MainActivity extends Activity {
         Map<String, App> allApps = new HashMap<>(byPkg);
         int dockMax = Math.min(dockPinned.size(), 8);
         for (int i = 0; i < dockMax; i++) {
-            App a = byPkg.remove(dockPinned.get(i));
-            if (a != null) set.dock.add(a);
+            String item = dockPinned.get(i);
+            if (item.startsWith(FOLDER_PREFIX)) {
+                Folder f = folders.get(item.substring(FOLDER_PREFIX.length()));
+                if (f == null) continue;
+                App folderApp = new App();
+                folderApp.pkg = item;
+                folderApp.label = f.name;
+                folderApp.folder = true;
+                folderApp.folderPkgs.addAll(f.pkgs);
+                for (String child : f.pkgs) {
+                    App c = byPkg.remove(child);   // inside a folder: not in the app grid
+                    if (c != null) folderApp.folderApps.add(c);
+                }
+                if (folderApp.folderApps.isEmpty()) continue;
+                folderApp.art = new FolderIconDrawable(folderApp.folderApps);
+                folderApp.color = folderApp.folderApps.get(0).color;
+                set.dock.add(folderApp);
+            } else {
+                App a = byPkg.remove(item);
+                if (a != null) set.dock.add(a);
+            }
         }
         set.rest.addAll(byPkg.values());
         Collections.sort(set.rest, (x, y) -> x.label.compareToIgnoreCase(y.label));
@@ -959,18 +990,76 @@ public class MainActivity extends Activity {
     /** Dock from the TV itself (long-press a tile), falling back to config.xml. */
     private List<String> readPinnedDock() {
         List<String> out = new ArrayList<>();
-        String raw = getSharedPreferences("dock", MODE_PRIVATE).getString("pinned", null);
+        SharedPreferences sp = getSharedPreferences("dock", MODE_PRIVATE);
+        String raw = sp.getString("pinned", null);
+        loadFolders(sp);
         if (raw == null) {
             out.addAll(Arrays.asList(getResources().getStringArray(R.array.dock_apps)));
             return out;
         }
         for (String s : raw.split(",")) {
-            if (!s.trim().isEmpty()) out.add(s.trim());
+            if (s.trim().isEmpty()) continue;
+            // A folder whose payload was lost (uninstall, restore) must not leave a ghost slot.
+            if (s.startsWith(FOLDER_PREFIX) && !folders.containsKey(s.substring(FOLDER_PREFIX.length()))) continue;
+            out.add(s.trim());
         }
         return out;
     }
 
+    private static final String FOLDER_PREFIX = "folder:";
+
+    private void loadFolders(SharedPreferences sp) {
+        folders.clear();
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(sp.getString("folders", "{}"));
+            for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
+                String id = it.next();
+                org.json.JSONObject f = o.optJSONObject(id);
+                if (f == null) continue;
+                Folder folder = new Folder();
+                folder.id = id;
+                folder.name = f.optString("name", id);
+                org.json.JSONArray arr = f.optJSONArray("pkgs");
+                if (arr != null) for (int i = 0; i < arr.length(); i++) folder.pkgs.add(arr.optString(i));
+                if (!folder.pkgs.isEmpty()) folders.put(id, folder);
+            }
+        } catch (Exception ignored) { }
+        folderSeq = sp.getInt("seq", folders.size());
+    }
+
+    /** Persists the dock order and every folder in one go. */
+    private void saveDock() {
+        try {
+            org.json.JSONObject all = new org.json.JSONObject();
+            for (Folder f : folders.values()) {
+                org.json.JSONArray arr = new org.json.JSONArray();
+                for (String p : f.pkgs) arr.put(p);
+                all.put(f.id, new org.json.JSONObject().put("name", f.name).put("pkgs", arr));
+            }
+            getSharedPreferences("dock", MODE_PRIVATE).edit()
+                    .putString("pinned", TextUtils.join(",", dockPinned))
+                    .putString("folders", all.toString())
+                    .putInt("seq", folderSeq)
+                    .apply();
+        } catch (Exception ignored) { }
+    }
+
+    private Folder folderOf(String pkg) {
+        for (Folder f : folders.values()) if (f.pkgs.contains(pkg)) return f;
+        return null;
+    }
+
+    private String dockItemOf(String pkg) {
+        int i = dockPinned.indexOf(pkg);
+        return i >= 0 ? pkg : null;
+    }
+
     private void toggleDock(App app) {
+        Folder parent = folderOf(app.pkg);
+        if (parent != null) {                  // "Remover do dock" on a folder member
+            removeFromFolder(app);
+            return;
+        }
         if (dockPinned.contains(app.pkg)) {
             dockPinned.remove(app.pkg);
         } else if (dockPinned.size() >= 8) {
@@ -982,8 +1071,7 @@ public class MainActivity extends Activity {
             if (pos >= 0 && pos <= dockPinned.size()) dockPinned.add(pos, app.pkg);
             else dockPinned.add(app.pkg);
         }
-        getSharedPreferences("dock", MODE_PRIVATE).edit()
-                .putString("pinned", TextUtils.join(",", dockPinned)).apply();
+        saveDock();
         requestAppsRebuild();
     }
 
@@ -993,10 +1081,159 @@ public class MainActivity extends Activity {
         int j = i + delta;
         if (i < 0 || j < 0 || j >= dockPinned.size()) return;
         java.util.Collections.swap(dockPinned, i, j);
-        getSharedPreferences("dock", MODE_PRIVATE).edit()
-                .putString("pinned", TextUtils.join(",", dockPinned)).apply();
+        saveDock();
         pendingFocusPkg = app.pkg;
         requestAppsRebuild();
+    }
+
+    // ---------------------------------------------------------------- dock folders
+
+    private View dockMenuAnchor;
+
+    /** Picks the second member of a new folder: "Criar pasta com…" is one choice, not a form. */
+    private void createFolderWith(App app) {
+        List<View> rows = new ArrayList<>();
+        for (App a : appsSnapshot) {
+            if (a.folder || a.pkg.equals(app.pkg)) continue;
+            if (!dockPinned.contains(a.pkg) || folderOf(a.pkg) != null) continue;
+            rows.add(inputRow("Juntar com " + a.label, () -> {
+                Folder f = new Folder();
+                f.id = "f" + (++folderSeq);
+                f.name = "Pasta " + folderSeq;
+                f.pkgs.add(app.pkg);
+                f.pkgs.add(a.pkg);
+                folders.put(f.id, f);
+                int at = dockPinned.indexOf(app.pkg);
+                if (at >= 0) dockPinned.set(at, FOLDER_PREFIX + f.id);
+                else dockPinned.add(FOLDER_PREFIX + f.id);
+                int other = dockPinned.indexOf(a.pkg);
+                if (other >= 0) dockPinned.remove(other);
+                saveDock();
+                pendingFocusPkg = FOLDER_PREFIX + f.id;
+                requestAppsRebuild();
+            }));
+        }
+        if (rows.isEmpty()) { toast("Sem outro app no dock para juntar"); return; }
+        showMenuRows(rows, dockMenuAnchor);
+    }
+
+    /** Moves a dock app into an existing folder. */
+    private void addToFolder(App app) {
+        List<View> rows = new ArrayList<>();
+        for (Folder f : folders.values()) {
+            rows.add(inputRow("→ " + f.name, () -> {
+                f.pkgs.add(app.pkg);
+                int i = dockPinned.indexOf(app.pkg);
+                if (i >= 0) dockPinned.remove(i);
+                saveDock();
+                pendingFocusPkg = FOLDER_PREFIX + f.id;
+                requestAppsRebuild();
+            }));
+        }
+        if (rows.isEmpty()) { toast("Nenhuma pasta"); return; }
+        showMenuRows(rows, dockMenuAnchor);
+    }
+
+    private void renameFolder(App folderApp) {
+        final Folder f = folders.get(folderApp.pkg.substring(FOLDER_PREFIX.length()));
+        if (f == null) return;
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setText(f.name);
+        input.setTextColor(0xFFFFFFFF);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Nome da pasta")
+                .setView(input)
+                .setPositiveButton("Salvar", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) return;
+                    f.name = name;
+                    saveDock();
+                    pendingFocusPkg = folderApp.pkg;
+                    requestAppsRebuild();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    /** Puts the members back in the dock (order preserved, 8-item cap). */
+    private void dissolveFolder(App folderApp) {
+        String id = folderApp.pkg.substring(FOLDER_PREFIX.length());
+        Folder f = folders.get(id);
+        if (f == null) return;
+        int at = dockPinned.indexOf(folderApp.pkg);
+        List<String> items = new ArrayList<>(f.pkgs);
+        if (at >= 0) dockPinned.remove(at);
+        folders.remove(id);
+        int pos = at < 0 ? dockPinned.size() : Math.min(at, dockPinned.size());
+        for (String p : items) {
+            if (dockPinned.size() >= 8) break;
+            dockPinned.add(pos++, p);
+        }
+        saveDock();
+        pendingFocusPkg = items.isEmpty() ? null : items.get(0);
+        requestAppsRebuild();
+    }
+
+    /** Long-press inside a folder: the app goes back to being a dock entry (or the grid). */
+    private void removeFromFolder(App child) {
+        Folder f = folderOf(child.pkg);
+        if (f == null) return;
+        f.pkgs.remove(child.pkg);
+        if (f.pkgs.size() <= 1) {
+            App ghost = new App();
+            ghost.pkg = FOLDER_PREFIX + f.id;
+            dissolveFolder(ghost);
+            toast(f.pkgs.isEmpty() ? "Pasta vazia removida" : "Pasta desfeita");
+            return;
+        }
+        saveDock();
+        toast("Fora da pasta " + f.name);
+        requestAppsRebuild();
+    }
+
+    /** Folder contents: a compact list, long-press removes the member. */
+    private void showFolder(App folderApp) {
+        // Opening by click must not reuse a stale anchor: the dismiss handler focuses it back.
+        if (getCurrentFocus() != null) dockMenuAnchor = getCurrentFocus();
+        List<View> rows = new ArrayList<>();
+        for (App a : folderApp.folderApps) {
+            rows.add(appRow(a, () -> openPackage(a.pkg)));
+        }
+        rows.add(inputRow("Desfazer pasta", () -> dissolveFolder(folderApp)));
+        if (rows.size() == 1) { toast("Pasta vazia"); return; }
+        showMenuRows(rows, dockMenuAnchor);
+    }
+
+    /** One list row with the app icon; long-press takes it out of the folder. */
+    private View appRow(App a, Runnable open) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), 0, dp(14), 0);
+        row.setFocusable(true);
+        row.setId(View.generateViewId());
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(10));
+        bg.setColor(Color.TRANSPARENT);
+        row.setBackground(bg);
+        ImageView icon = new ImageView(this);
+        icon.setImageDrawable(a.art);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        TextView label = text(13, "sans-serif-medium", Color.WHITE);
+        label.setText(a.label);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+        lp.leftMargin = dp(12);
+        row.addView(label, lp);
+        row.setTag(open);
+        row.setOnLongClickListener(v -> { removeFromFolder(a); return true; });
+        row.setOnFocusChangeListener((v, has) -> {
+            bg.setColor(has ? 0xF2FFFFFF : Color.TRANSPARENT);
+            label.setTextColor(has ? 0xFF111111 : Color.WHITE);
+        });
+        return row;
     }
 
     private void openAppInfo(App app) {
@@ -1006,6 +1243,34 @@ public class MainActivity extends Activity {
 
     /** Hold OK on a tile: pin/unpin from the dock, app info, open. */
     private void showTileActions(View anchor, App app) {
+        List<View> rows = new ArrayList<>();
+        dockMenuAnchor = anchor;
+        if (app.folder) {
+            rows.add(inputRow("Abrir pasta", () -> showFolder(app)));
+            rows.add(inputRow("Renomear pasta", () -> renameFolder(app)));
+            rows.add(inputRow("Desfazer pasta", () -> dissolveFolder(app)));
+        } else {
+            Folder parent = folderOf(app.pkg);
+            boolean pinned = dockPinned.contains(app.pkg) || parent != null;
+            if (parent != null) {
+                rows.add(inputRow("Tirar da pasta", () -> removeFromFolder(app)));
+            } else if (pinned) {
+                int at = dockPinned.indexOf(app.pkg);
+                rows.add(inputRow("Mover para a esquerda", at > 0 ? () -> moveDock(app, -1) : null));
+                rows.add(inputRow("Mover para a direita",
+                        at >= 0 && at < dockPinned.size() - 1 ? () -> moveDock(app, 1) : null));
+                if (folders.size() < 4) rows.add(inputRow("Criar pasta com…", () -> createFolderWith(app)));
+                if (!folders.isEmpty()) rows.add(inputRow("Mover para pasta", () -> addToFolder(app)));
+            }
+            rows.add(inputRow(pinned ? "Remover do dock" : "Fixar no dock", () -> toggleDock(app)));
+            rows.add(inputRow("Informações do app", () -> openAppInfo(app)));
+            rows.add(inputRow("Abrir", () -> openPackage(app.pkg)));
+        }
+        showMenuRows(rows, anchor);
+    }
+
+    /** Centred popup menu with the same focus rules as the tile actions. */
+    private void showMenuRows(List<? extends View> rows, View anchor) {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -1015,34 +1280,23 @@ public class MainActivity extends Activity {
         bg.setStroke(dp(1), 0x26FFFFFF);
         list.setBackground(bg);
 
-        PopupWindow pw = new PopupWindow(list, dp(300), -2, true);
-        boolean pinned = dockPinned.contains(app.pkg);
-        List<TextView> rows = new ArrayList<>();
-        if (pinned) {
-            int at = dockPinned.indexOf(app.pkg);
-            rows.add(inputRow("Mover para a esquerda", at > 0 ? () -> moveDock(app, -1) : null));
-            rows.add(inputRow("Mover para a direita",
-                    at >= 0 && at < dockPinned.size() - 1 ? () -> moveDock(app, 1) : null));
-        }
-        rows.add(inputRow(pinned ? "Remover do dock" : "Fixar no dock", () -> toggleDock(app)));
-        rows.add(inputRow("Informações do app", () -> openAppInfo(app)));
-        rows.add(inputRow("Abrir", () -> openPackage(app.pkg)));
-        for (TextView r : rows) {
+        PopupWindow pw = new PopupWindow(list, dp(320), -2, true);
+        for (View r : rows) {
             r.setOnClickListener(v -> {
                 pw.dismiss();
                 Runnable action = (Runnable) r.getTag();
                 if (action != null) action.run();
             });
-            if (r.getTag() == null) {           // edge of the dock: shown, but not reachable
+            if (r.getTag() == null) {           // shown, but not reachable (e.g. dock edge)
                 r.setAlpha(0.35f);
                 r.setFocusable(false);
             }
-            list.addView(r, new LinearLayout.LayoutParams(-1, dp(40)));
+            list.addView(r, new LinearLayout.LayoutParams(-1, r instanceof TextView ? dp(40) : dp(44)));
         }
         int firstEnabled = 0;
         while (firstEnabled < rows.size() && !rows.get(firstEnabled).isFocusable()) firstEnabled++;
         for (int i = 0; i < rows.size(); i++) {
-            TextView r = rows.get(i);
+            View r = rows.get(i);
             r.setNextFocusUpId(rows.get(Math.max(0, i - 1)).getId());
             r.setNextFocusDownId(rows.get(Math.min(rows.size() - 1, i + 1)).getId());
             r.setNextFocusLeftId(r.getId());
@@ -1050,9 +1304,13 @@ public class MainActivity extends Activity {
         }
         pw.setOutsideTouchable(true);
         pw.setElevation(dp(16));
-        pw.setOnDismissListener(() -> anchor.requestFocus());
-        pw.showAtLocation(anchor, Gravity.CENTER, 0, 0);
-        rows.get(Math.min(firstEnabled, rows.size() - 1)).requestFocus();
+        View back = anchor != null ? anchor : getWindow().getDecorView();
+        pw.setOnDismissListener(() -> {
+            if (back.isAttachedToWindow()) back.requestFocus();
+            else if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();   // never fall through to a pill
+        });
+        pw.showAtLocation(back, Gravity.CENTER, 0, 0);
+        if (!rows.isEmpty()) rows.get(Math.min(firstEnabled, rows.size() - 1)).requestFocus();
     }
 
     /** Worker thread: recently used launcher apps, newest first. */
@@ -1285,7 +1543,7 @@ public class MainActivity extends Activity {
 
         ImageView img = new ImageView(this);
         img.setImageDrawable(app.art);
-        if (app.isBanner) {
+        if (app.isBanner || app.folder) {
             img.setScaleType(ImageView.ScaleType.CENTER_CROP);
             card.addView(img, new FrameLayout.LayoutParams(-1, -1));
         } else {
@@ -1314,10 +1572,13 @@ public class MainActivity extends Activity {
         label.setAlpha(0f);
         if (!inDock) box.addView(label, llp(-1, -2, 0, dp(10), 0, 0));
 
-        card.setOnClickListener(v -> launch(new Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-                .setComponent(app.component)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)));
+        card.setOnClickListener(v -> {
+            if (app.folder) { showFolder(app); return; }
+            launch(new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+                    .setComponent(app.component)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+        });
         card.setOnLongClickListener(v -> { showTileActions(v, app); return true; });
         card.setOnFocusChangeListener((v, has) -> {
             float s = has ? (inDock ? 1.12f : 1.1f) : 1f;
@@ -3161,6 +3422,55 @@ public class MainActivity extends Activity {
             int width = MeasureSpec.getSize(w);
             super.onMeasure(w, MeasureSpec.makeMeasureSpec((int) (width * heightRatio), MeasureSpec.EXACTLY));
         }
+    }
+
+    /** Folder tile: up to four member icons on a rounded plate, drawn inside the dock tile. */
+    static final class FolderIconDrawable extends Drawable {
+        private final List<App> apps;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        FolderIconDrawable(List<App> apps) { this.apps = apps; }
+
+        @Override public void draw(Canvas c) {
+            android.graphics.Rect b = getBounds();
+            if (b.isEmpty()) return;
+            paint.setColor(0xFF232326);
+            c.drawRoundRect(b.left, b.top, b.right, b.bottom, 28, 28, paint);
+            int n = Math.min(4, apps.size());
+            if (n == 0) return;
+            // One or two members read better as a single centred row; three or four as a 2x2 grid.
+            int cols = n <= 2 ? n : 2;
+            int rows = n <= 2 ? 1 : 2;
+            int pad = Math.round(b.width() * 0.14f);
+            int gap = Math.max(6, Math.round(b.width() * 0.07f));
+            int cw = (b.width() - pad * 2 - gap * (cols - 1)) / cols;
+            int ch = (b.height() - pad * 2 - gap * (rows - 1)) / rows;
+            int usedW = cw * cols + gap * (cols - 1);
+            int usedH = ch * rows + gap * (rows - 1);
+            int originX = b.left + (b.width() - usedW) / 2;
+            int originY = b.top + (b.height() - usedH) / 2;
+            for (int i = 0; i < n; i++) {
+                Drawable d = apps.get(i).art;
+                if (d == null) continue;
+                int qx = originX + (i % cols) * (cw + gap);
+                int qy = originY + (i / cols) * (ch + gap);
+                // Keep each child's aspect inside its quadrant: a 16:9 banner must not be squashed.
+                int w = cw, h = ch;
+                int iw = d.getIntrinsicWidth(), ih = d.getIntrinsicHeight();
+                if (iw > 0 && ih > 0) {
+                    float sc = Math.min(cw / (float) iw, ch / (float) ih);
+                    w = Math.max(1, Math.round(iw * sc));
+                    h = Math.max(1, Math.round(ih * sc));
+                }
+                int x = qx + (cw - w) / 2, y = qy + (ch - h) / 2;
+                d.setBounds(x, y, x + w, y + h);
+                d.draw(c);
+            }
+        }
+
+        @Override public void setAlpha(int alpha) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
     /** ScrollView that never auto-scrolls to the focused child; the activity scrolls it by row. */

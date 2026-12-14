@@ -162,10 +162,14 @@ for **video** apps, and `computeProgress()` merges that with any Watch Next rows
 - **Remote remapper**: `key_map` in `config.xml` (`KEYCODE=app:<pkg> | inputs | assist | home`).
 - **Own wallpapers**: images in `Pictures/tvhome` (via MediaStore, `READ_MEDIA_IMAGES`) win over
   Bing and the bundled rotation.
-- **Dock**: up to **8** apps, tiles capped at 150 dp (four apps no longer stretch into a tall row),
+- **Dock**: up to **8** slots, tiles capped at 150 dp (four apps no longer stretch into a tall row),
   no background band, **left-aligned with the title**. Apps persisted on the device; **long-press a
-  tile** to pin/unpin, **move left/right** (edges dimmed), open app info, or open (a 9th app shows a
-  toast). Apps declared in `config.xml` return to their configured position when re-pinned.
+  tile** to pin/unpin, **move left/right** (edges dimmed), **create a folder with another dock app**,
+  move an app into an existing folder, open app info, or open (a 9th app shows a toast). Apps declared
+  in `config.xml` return to their configured position when re-pinned.
+- **Dock folders**: one slot, up to four member icons laid out as a centred row (2) or a 2×2 grid
+  (3-4); the tile opens a list (hold OK takes the app out, dissolving when one is left) and the menu
+  renames or dissolves it. Stored with the dock order in the `dock` prefs.
 - **Now playing**: sits **under the top-right pills**; compact (72 dp art, 13 sp title, 34×26 dp
   controls). Art, title (marquee), artist, progress, **prev / play-pause / next** as flat vector
   icons. Entering from the dock or the pills lands on **play/pause**, with the card ring lit and the
@@ -400,3 +404,61 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
   (endpoint alive) and the full flow was exercised against the mock on 2026-12-13.
 - **Open / next step**: real account pairing (owner's client id/secret), then check scrobbling with a
   real video; the TV has no local video session to test with otherwise.
+
+### [2026-12-13] Dock folders, and why this TV has no profiles
+
+- **Outcome**: done — folders created, opened, listed and dissolved on the device (screenshots at
+  each step); the dock was returned to its original four apps afterwards.
+- **Decisions**:
+  - A folder is a **dock item**, not a separate screen: the entry is `folder:<id>` in the same
+    ordering string, so move/reorder/focus keep working unchanged and a folder costs one slot.
+  - The folder tile is a synthetic `App` (composite `FolderIconDrawable`, up to four member icons) so
+    it travels through the existing tile/focus pipeline; members are removed from the app grid.
+  - Two members render as one centred row and three/four as a 2×2 grid, each icon at its own aspect
+    (a 16:9 banner must not be squashed).
+  - Creating a folder is a single choice ("Juntar com …"), not a form: two steps on a TV remote is
+    the limit before it feels like configuration.
+  - Dissolving puts the members back in the folder's slot, with the 8-slot cap respected.
+- **Learnings (portable)**: yes
+  - A `PopupWindow`'s dismiss handler must focus a **live** view: a stale anchor leaves focus to the
+    first focusable view (here a top pill) and the next key press opens the wrong thing.
+  - Clicking a row that opens a second popup must re-capture the anchor (`getCurrentFocus()`) at click
+    time; reusing the one from the previous menu is the same bug.
+  - A `Drawable` without intrinsic size is ignored by `FIT_CENTER`; either give it one or use
+    `CENTER_CROP` and draw the composition against the view bounds.
+  - Per-child aspect: `drawable.setBounds()` alone stretches a `BitmapDrawable`; fit inside the cell
+    using the intrinsic ratio first.
+- **Gotchas**: the folder payload lives in a second preference (`folders` JSON); a `folder:` entry
+  whose payload disappeared (uninstall, restore) is dropped on read so the dock has no ghost slot.
+- **Verified at source**: n/a.
+- **Open / next step**: profiles — see below.
+
+### [2026-12-13] Android TV profiles: the feature was never available on this set
+
+- **Outcome**: investigated — **nothing was lost by the launcher change**; the TV does not support
+  switching Android users.
+- **Evidence**:
+  - `pm list users` → `UserInfo{0:Proprietário:4c13} running` and `UserInfo{10:new_user:1090}` (a
+    leftover second user that is never running).
+  - `dumpsys user` → **`Supports switchable users: false`**.
+  - `am switch-user 10` → `Error: Failed to switch to user 10`; logcat:
+    `ActivityManager: Cannot switch to User #10: not supported`.
+  - `pm get-max-users` → 7 (the cap exists, the switch does not).
+  - `com.android.tv.settings` has **no** user-switch activity — only `CreateRestrictedProfileActivity`,
+    `EnterRestrictedProfileActivity`, `RestrictedProfileActivityLauncherEntry` and
+    `ManageUserServicesActivity`; and no profile/kids package is installed at all.
+  - `android.settings.USER_SETTINGS` resolves to the **accounts** screen
+    (`com.google.android.tv.settings.AccountActivity`) — the "2 contas" in Settings are Google
+    accounts, not profiles.
+- **Learnings (portable)**: yes
+  - On Android TV, "profiles" can be either Android **users** (framework) or the **launcher's**
+    profile switcher (Google TV). The framework half is gated by `config_supportsMultiUser`; when it
+    is off, no launcher — stock or custom — can switch users, and the stock switcher would not have
+    worked either.
+  - `Supports switchable users: false` is the one line to check before promising profiles on any
+    Android TV; `pm get-max-users` is misleading on its own.
+- **Gotchas**: the leftover `new_user` (id 10) is harmless; removing it needs `pm remove-user`, which
+  is a system operation and was left alone.
+- **Open / next step**: if the owner wants separation per person on this TV, the only honest options
+  are a launcher-level "mode" (its own dock/hidden list, optionally PIN-gated) or the Android TV
+  restricted profile, which this vendor image also cannot enter.

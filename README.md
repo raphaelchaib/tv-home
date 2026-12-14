@@ -73,7 +73,8 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
   row). Left-aligned with the title, no background band. The focused app's name appears above it over
   a glow coloured from its banner. Press Down for every other app in a grid.
 - **Hold OK on any tile** for Actions: pin/unpin from the dock, **move left/right** when it is pinned
-  (the edges are shown dimmed), app info, open. The dock is stored on the device, so it no longer
+  (the edges are shown dimmed), **create a folder with another dock app**, move an app into an
+  existing folder, app info, open. The dock is stored on the device, so it no longer
   needs a rebuild to change; apps that are also in `config.xml` keep their configured position, and
   focus follows the tile you moved.
 - **Weather** under the date (Open-Meteo, no API key; city in `config.xml`), shown from the last
@@ -91,6 +92,9 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
   devices (poster + real percentage), and the notification listener scrobbles `start`/`pause`/`stop`
   from the active video session. Credentials live in `trakt.json` on the TV; pairing is by device
   code, so the password never reaches the TV.
+- **Dock folders**: a folder occupies one dock slot and shows up to four member icons; opening it
+  lists the apps (hold OK to take one out), and the menu renames or dissolves it. Stored on the TV
+  with the dock order.
 - **Screensaver**: after 10 idle minutes (`screensaver_minutes`) the photo dims and a large clock
   appears; any key wakes it, and the press that wakes it does not also open an app. The clock nudges
   a few pixels every minute so a static panel does not burn in.
