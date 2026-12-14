@@ -14,13 +14,13 @@ this page is the operational record: what is on the TV and how to put it back.
 | panel | 1920×1080 physical, render override 1280×720 | `wm size` / `wm density` |
 | connection | `192.168.0.75:5555` (DHCP — re-read before every session) | `adb devices -l` |
 | stock HOME | `com.google.android.apps.tv.launcherx/.home.HomeActivity` | `resolve-activity … HOME` before the takeover |
-| launcher | `com.mihir.tvhome` **1.3** (`versionCode` 3) — release `v0.4.0` | `dumpsys package com.mihir.tvhome` |
+| launcher | `com.mihir.tvhome` **1.4** (`versionCode` 4) — release `v0.5.0` | `dumpsys package com.mihir.tvhome` |
 | config profile | repo `launcher/res/values/config.xml` (reference device: no per-device override) | — |
 | debloat list | [`examples/ktc-philips-2k-22gv1/debloat.txt`](../../examples/ktc-philips-2k-22gv1/debloat.txt), 13 packages | `pm list packages -d \| wc -l` → 13 |
 | MCP | **on** (`:8765`, bearer token stored on the device, code shown on the TV) | `curl http://192.168.0.75:8765/` |
 | accessibility | **on** — `com.mihir.tvhome/com.mihir.tvhome.TvAccessibilityService` | `settings get secure enabled_accessibility_services` |
 | measurements | PSS **28–53 MB** (bitmap-dependent), Java heap **2.3–3.6 MB**, cold start **168–197 ms**, idle **0 frames** | `dumpsys meminfo`, `logcat -b events`, `dumpsys gfxinfo` |
-| last verified | **2026-12-13** | this session |
+| last verified | **2026-12-13** (1.4, dock folders) | this session |
 
 ## Grants applied (repeat after every reinstall)
 
@@ -52,6 +52,15 @@ accessibility grant, which this build drops when the package is replaced or the 
 
 Stremio was installed on 2026-12-13 and is **awaiting the owner's login** (QR / `link.stremio.com`).
 Until then the "EM ALTA AGORA" row opens the app's login screen.
+
+## Profiles
+
+**This set does not support Android users/profiles.** `dumpsys user` reports
+`Supports switchable users: false`, `am switch-user 10` fails with
+`Cannot switch to User #10: not supported`, and TvSettings has no user-switch screen (only restricted
+profile creation, which cannot be entered). The "2 contas" in Settings are Google accounts. This is a
+vendor image setting, not a consequence of the launcher swap — the stock launcher could not switch
+users either.
 
 ## Known quirks of this set
 
