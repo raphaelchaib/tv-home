@@ -54,6 +54,7 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 | [docs/REPLICATE.md](docs/REPLICATE.md) | Step-by-step playbook to set up another Android TV the same way, plus 27 traps that cost us time |
 | [docs/MCP.md](docs/MCP.md) | AI control: pairing, bearer token, the twelve tools, screen control and the security model |
 | [docs/PHILIPS-KTC-2K-22GV1.md](docs/PHILIPS-KTC-2K-22GV1.md) | Device record from the Philips/KTC install: profile, config, permissions, 13 packages disabled, measurements, remote-control diagnosis |
+| [docs/tv-fleet/](docs/tv-fleet/INDEX.md) | Fleet index + one record per TV (version, profile, grants, quirks, rollback) — the convention comes from the harness skill `android-tv-fleet` |
 | [PROMPT.md](PROMPT.md) | The prompt for Claude Code / any coding agent |
 | [launcher/](launcher/) | The home screen. 4.7 MB including the wallpapers; plain Android, no libraries. Network use is limited to the weather, the optional photo of the day, the cover art URL the media session declares (cached, skipped offline) and the optional Ask AI endpoint. Two opt-in services: a foreground MCP server and an accessibility service for screen control |
 | [launcher/res/values/config.xml](launcher/res/values/config.xml) | Dock apps, hidden apps, Live TV app, grid columns |
