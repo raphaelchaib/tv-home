@@ -16,11 +16,11 @@ this page is the operational record: what is on the TV and how to put it back.
 | stock HOME | `com.google.android.apps.tv.launcherx/.home.HomeActivity` | `resolve-activity … HOME` before the takeover |
 | launcher | **stock Google TV** `com.google.android.apps.tv.launcherx/.home.HomeActivity` (custom launcher uninstalled 2026-12-14) | `cmd package resolve-activity -a android.intent.action.MAIN -c android.intent.category.HOME` |
 | config profile | none (stock launcher); debloat: `examples/ktc-philips-2k-22gv1/debloat.txt` | — |
-| debloat list | [`examples/ktc-philips-2k-22gv1/debloat.txt`](../../examples/ktc-philips-2k-22gv1/debloat.txt), **12 packages** | `pm list packages -d \| wc -l` → 12 |
+| debloat list | [`examples/ktc-philips-2k-22gv1/debloat.txt`](../../examples/ktc-philips-2k-22gv1/debloat.txt), **11 packages** | `pm list packages -d \| wc -l` → 11 |
 | MCP | **off** (server uninstalled with the custom launcher) | port 8765 closed |
 | accessibility | **off** (service uninstalled, setting cleared) | `settings get secure enabled_accessibility_services` → empty |
 | measurements | n/a (stock launcher; custom launcher figures kept in the learning records) | — |
-| last verified | **2026-12-14** (stock launcher restored, debloat 12, keys working, reboot test) | this session |
+| last verified | **2026-12-14** (stock launcher restored, debloat 11, keys working, reboot test) | this session |
 
 ## Grants applied (repeat after every reinstall)
 

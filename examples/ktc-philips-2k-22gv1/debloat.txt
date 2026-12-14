@@ -3,7 +3,7 @@
 # Apply: tools/disable.sh examples/ktc-philips-2k-22gv1/debloat.txt
 # Undo:  tools/restore.sh <same file>
 # Everything is DISABLED for user 0, never uninstalled.
-# This is the list for the STOCK Google TV launcher (the TV's current setup): 12 packages.
+# This is the list for the STOCK Google TV launcher (the TV's current setup): 11 packages.
 # Do not disable com.google.android.apps.tv.launcherx or com.realtek.globalkeyhandler on this
 # model: the remote's Input and Settings keys are routed through them (see docs/PHILIPS-KTC-2K-22GV1.md).
 

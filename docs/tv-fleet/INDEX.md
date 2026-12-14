@@ -6,11 +6,11 @@ I put it back".
 
 **Fleet state (2026-12-14):** the reference TV is on the **stock Google TV launcher with the debloat
 applied**; the custom launcher 1.5 (release `v0.6.0`) is kept in the repo but not installed. The
-debloat list is `examples/ktc-philips-2k-22gv1/debloat.txt` (12 packages).
+debloat list is `examples/ktc-philips-2k-22gv1/debloat.txt` (11 packages).
 
 | Slug | Model | ODM / SoC | Android / SDK | ABI | Connection | Launcher | Disabled | MCP | A11y | Last verified |
 |---|---|---|---|---|---|---|---|---|---|---|
-| [`living-room-ktc`](living-room-ktc.md) | 2K SMART TV PH | KTC / Realtek RTD2841A | 14 / 34 | armeabi-v7a | `192.168.0.75:5555` | stock Google TV | 12 | off | off | 2026-12-14 |
+| [`living-room-ktc`](living-room-ktc.md) | 2K SMART TV PH | KTC / Realtek RTD2841A | 14 / 34 | armeabi-v7a | `192.168.0.75:5555` | stock Google TV | 11 | off | off | 2026-12-14 |
 
 ## How a device joins
 

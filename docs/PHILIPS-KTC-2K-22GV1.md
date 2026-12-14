@@ -4,7 +4,7 @@ Everything applied to this specific TV: profile, configuration, permissions, deb
 the remote-control diagnosis, and what is still open. Written 2026-12-13.
 
 > **Status 2026-12-14 — back to the stock Google TV launcher.** The custom launcher was uninstalled
-> and HOME returned to `com.google.android.apps.tv.launcherx`; the debloat was kept (12 packages
+> and HOME returned to `com.google.android.apps.tv.launcherx`; the debloat was kept (11 packages
 > disabled, see `examples/ktc-philips-2k-22gv1/debloat.txt`). Reasons: on this firmware the remote's
 > **Input** and **Settings** keys, and the **Google TV account profiles**, are routed through the
 > stock launcher — see the last two Learning Records. Everything below that describes the custom
@@ -546,7 +546,7 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
 
 - **Outcome**: done — custom launcher (`com.mihir.tvhome`) uninstalled; HOME + role back to
   `com.google.android.apps.tv.launcherx`; `com.realtek.globalkeyhandler` re-enabled; accessibility
-  setting cleared; notification listener gone with the package. **12 packages disabled** (the
+  setting cleared; notification listener gone with the package. **11 packages disabled** (the
   debloat, updated list in `examples/ktc-philips-2k-22gv1/debloat.txt`). Verified after a reboot:
   home is launcherx, Input key opens `SelectInputActivity`, Settings key opens the Google TV quick
   panel.
@@ -567,7 +567,7 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
     activity is not picked.
   - Both handlers are dead while the stock launcher is disabled or `globalkeyhandler` is disabled —
     disabling `globalkeyhandler` was in our debloat list and must be removed from it on this model.
-- **Debloat kept** (12): ACR (`tv.anoki.acr.anokiacroptin`), partner customizer, store mode, feedback
+- **Debloat kept** (11): ACR (`tv.anoki.acr.anokiacroptin`), partner customizer, store mode, feedback
   consent + Google feedback, partner setup, googletvremotepairer sample, tvfactory,
   `com.google.android.tungsten.setupwraith`, Vewd browser, electronic manual. Re-enabled:
   `launcherx` and `globalkeyhandler`.
