@@ -51,7 +51,7 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
 
 | Path | What it is |
 |---|---|
-| [docs/REPLICATE.md](docs/REPLICATE.md) | Step-by-step playbook to set up another Android TV the same way, plus 26 traps that cost us time |
+| [docs/REPLICATE.md](docs/REPLICATE.md) | Step-by-step playbook to set up another Android TV the same way, plus 27 traps that cost us time |
 | [docs/MCP.md](docs/MCP.md) | AI control: pairing, bearer token, the twelve tools, screen control and the security model |
 | [docs/PHILIPS-KTC-2K-22GV1.md](docs/PHILIPS-KTC-2K-22GV1.md) | Device record from the Philips/KTC install: profile, config, permissions, 13 packages disabled, measurements, remote-control diagnosis |
 | [PROMPT.md](PROMPT.md) | The prompt for Claude Code / any coding agent |
@@ -83,6 +83,9 @@ If `adb` is already on your PATH, `launcher/build-and-install.sh` uses it (and `
   to any OpenAI-compatible endpoint configured in
   `/sdcard/Android/data/com.mihir.tvhome/files/ai.json` — the key never enters the repository or the
   APK. Without that file the pill explains how to create it.
+- **Em alta agora**: a poster row from the public Stremio catalogs (Cinemeta, no account, cached
+  12 h; `stremio_row` / `stremio_catalog`). Clicking a poster opens that title in Stremio through its
+  `stremio://detail/<type>/<id>` deep link.
 - **Screensaver**: after 10 idle minutes (`screensaver_minutes`) the photo dims and a large clock
   appears; any key wakes it, and the press that wakes it does not also open an app. The clock nudges
   a few pixels every minute so a static panel does not burn in.

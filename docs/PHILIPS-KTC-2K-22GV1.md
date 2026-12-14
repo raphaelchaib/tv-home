@@ -143,6 +143,9 @@ for **video** apps, and `computeProgress()` merges that with any Watch Next rows
   **Wi-Fi** (SSID), **Settings**.
 - **Photo of the day**: optional (`bing_wallpaper` in `config.xml`), cached per date, falls back to
   the bundled photos when offline.
+- **Em alta agora**: horizontal poster row from the public Stremio catalogs
+  (`cinemeta-catalogs.strem.io`, no account), capped at 14 titles, cached 12 h, 132 dp 2:3 tiles.
+  A click opens `stremio://detail/<type>/<imdb_id>`; without Stremio installed it says so.
 - **Ask AI**: ✦ pill → speech recogniser (pt-BR) or a typed question → any OpenAI-compatible
   endpoint. Credentials live in `/sdcard/Android/data/com.mihir.tvhome/files/ai.json`, never in the
   repo. The answer is shown and spoken (TTS, pt-BR).
@@ -196,9 +199,13 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
 - Watch Next stays unusable until the vendor fixes the URI; revisit if a firmware update changes it.
 - `com.google.android.tv.remote.service` was updated during the session and the Android phone remote
   flapped for a while; re-pairing fixed it. If it returns, `pm uninstall-system-updates` reverts it.
-- Deferred on purpose: **plugins** (Jellyfin/Plex/Emby/Kodi/Stremio) and **Trakt/Simkl sync** —
-  both need the owner's accounts and OAuth tokens, so they cannot be verified from here; the MCP
-  `open_uri` covers "jump straight to a title" in the meantime.
+- Deferred: **Jellyfin/Plex/Emby/Kodi** rows (need the owner's server URLs and tokens) and
+  **Trakt scrobbling** (needs a Trakt API application: client id + secret, then the device-code
+  login). The Stremio row is already live with public catalogs; its logged-in half (library,
+  progress) needs the account.
+- Stremio TV was sideloaded from the vendor: `dl.strem.io/android/v1.10.4-androidTV/
+  com.stremio.one-1.10.4-31048580-armeabi-v7a.apk` (this TV is `armeabi-v7a`). Remove with
+  `adb uninstall com.stremio.one`.
 - The vendor's own `com.android.tv.settings` sometimes reopens after `am force-stop`; the install
   script no longer force-stops it (Home is enough).
 
@@ -327,3 +334,33 @@ tools/restore.sh examples/ktc-philips-2k-22gv1/debloat.txt
   cold-start screenshot at 1.4 s with weather, wallpaper and transport controls.
 - **Verified at source**: n/a (Android framework behaviour observed on the device).
 - **Open / next step**: plugins and Trakt/Simkl are deferred (need the owner's accounts).
+
+### [2026-12-13] Public catalog row (Stremio/Cinemeta) and the Stremio install
+
+- **Outcome**: done — row rendered on the device with live posters; a poster click opens Stremio's
+  detail activity (verified with `dumpsys activity` → `com.stremio.one/.tv.MainActivity`).
+- **Decisions**:
+  - Use the **public** Cinemeta catalogs now (`cinemeta-catalogs.strem.io/top/catalog/<type>/<id>.json`)
+    instead of Stremio's authenticated API: no key is needed to validate the row, and the owner's
+    auth key stays out of the repository.
+  - Cache the catalog JSON and every poster on disk for 12 hours; posters are decoded at half size in
+    `RGB_565` and capped in an in-memory map, so the row costs no network work on resume.
+  - Click = `stremio://detail/<type>/<imdb_id>`, the deep link Stremio TV declares for `VIEW`;
+    fall back to opening the app, and say so when it is not installed.
+  - Keep the row opt-in (`stremio_row`) and the catalog configurable (`stremio_catalog`).
+- **Learnings (portable)**: yes
+  - `v3-cinemeta.strem.io` now **307-redirects** to `cinemeta-catalogs.strem.io/top/...`; follow
+    redirects or use the new host directly.
+  - Metahub posters (`images.metahub.space/poster/small/<imdb_id>/img`) are stable and need no key;
+    the catalog also carries a `poster` field, which is what the row prefers.
+  - An 87 MB APK over `adb install` (streamed) dropped the connection; `adb push` + `pm install` on
+    the device worked in 27 s.
+- **Gotchas**: the poster row had to be threaded into the whole D-pad chain (dock ↓ progress ↓
+  recents ↓ discover ↓ grid, and back up) or it is visible but unreachable.
+- **Evidence**: screenshot of the row (14 posters, titles and years), `dumpsys package
+  com.stremio.one` showing the `stremio:` VIEW filter, and the deep-link intent resolving to
+  Stremio's `MainActivity`.
+- **Verified at source**: Cinemeta and Metahub called live on 2026-12-13; Stremio APK from
+  `dl.strem.io` (official), sha256 `e18a5405bb53e12a903ff477457318b8…`.
+- **Open / next step**: the logged-in half (library / progress) needs the owner's Stremio auth key;
+  Jellyfin/Plex rows need those servers; Trakt needs an API application (client id + secret).

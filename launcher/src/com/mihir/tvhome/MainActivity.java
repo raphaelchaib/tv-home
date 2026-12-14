@@ -157,6 +157,15 @@ public class MainActivity extends Activity {
     private HorizontalScrollView progressScroll;
     private LinearLayout progressList;
     private TextView recentLabel, progressLabel;
+    private HorizontalScrollView discoverScroll;
+    private LinearLayout discoverList;
+    private TextView discoverLabel;
+    private final List<View> discoverCards = new ArrayList<>();
+    private final List<StremioClient.Item> discoverItems = new ArrayList<>();
+    private final Map<String, Bitmap> posterCache = new HashMap<>();
+    private boolean stremioRow;
+    private String stremioCatalog;
+    private long discoverFetchedAt;
     private View glow;
     private ImageView wallBack, wallFront;
     private View gridShade;
@@ -286,6 +295,8 @@ public class MainActivity extends Activity {
         bingEnabled = getResources().getBoolean(R.bool.bing_wallpaper);
         photosFolder = getString(R.string.photos_folder).trim();
         saverMinutes = getResources().getInteger(R.integer.screensaver_minutes);
+        stremioRow = getResources().getBoolean(R.bool.stremio_row);
+        stremioCatalog = getString(R.string.stremio_catalog).trim();
         for (String m : getResources().getStringArray(R.array.key_map)) {
             int eq = m.indexOf('=');
             if (eq <= 0) continue;
@@ -330,7 +341,7 @@ public class MainActivity extends Activity {
         updateWifi();
         View last = lastFocusedId == View.NO_ID ? null : findViewById(lastFocusedId);
         if (last == null && !dockCards.isEmpty()) last = dockCards.get(0);
-        if (last != null) last.requestFocus();
+        if (last != null && last.getVisibility() == View.VISIBLE) last.requestFocus();
         // Catch installs/removals that happened while another app was in front.
         refreshAppsIfChanged();
         // New photo on return if the current one has been up for the full interval.
@@ -359,6 +370,10 @@ public class MainActivity extends Activity {
         lastInteraction = SystemClock.elapsedRealtime();
         handler.removeCallbacks(idleCheck);
         handler.postDelayed(idleCheck, 30000);
+        if (stremioRow) {
+            handler.removeCallbacks(discoverLoad);
+            handler.postDelayed(discoverLoad, 3000);
+        }
     }
 
     @Override
@@ -607,6 +622,28 @@ public class MainActivity extends Activity {
         recentRow.setClipToPadding(false);
         recentRow.setVisibility(View.GONE);
         content.addView(recentRow, llp(-1, -2, dp(68), 0, dp(68), dp(30)));
+
+        // Public catalog row (Stremio/Cinemeta): posters to browse, click opens the title.
+        discoverLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
+        discoverLabel.setText(stremioRow ? "EM ALTA AGORA" : "");
+        discoverLabel.setLetterSpacing(0.22f);
+        discoverLabel.setVisibility(View.GONE);
+        content.addView(discoverLabel, llp(-2, -2, dp(68), dp(4), 0, dp(14)));
+
+        discoverScroll = new HorizontalScrollView(this);
+        discoverScroll.setHorizontalScrollBarEnabled(false);
+        discoverScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        discoverScroll.setClipChildren(false);
+        discoverScroll.setClipToPadding(false);
+        discoverScroll.setPadding(0, dp(10), 0, dp(6));
+        discoverScroll.setVisibility(View.GONE);
+        discoverList = new LinearLayout(this);
+        discoverList.setOrientation(LinearLayout.HORIZONTAL);
+        discoverList.setClipChildren(false);
+        discoverList.setClipToPadding(false);
+        discoverList.setPadding(0, 0, dp(24), 0);
+        discoverScroll.addView(discoverList, new FrameLayout.LayoutParams(-2, -2));
+        content.addView(discoverScroll, llp(-1, -2, dp(68), 0, dp(48), dp(30)));
 
         appsLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
         appsLabel.setText("ALL APPS");
@@ -1103,7 +1140,7 @@ public class MainActivity extends Activity {
             pendingFocusPkg = null;
         }
         View last = lastFocusedId == View.NO_ID ? null : findViewById(lastFocusedId);
-        if (last != null) last.requestFocus();
+        if (last != null && last.getVisibility() == View.VISIBLE) last.requestFocus();
         else if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();
         lastDynamicSig = dynamicSignature(set.recent, set.watch);
         if (entrancePending) { entrancePending = false; playEntrance(); }
@@ -1400,7 +1437,7 @@ public class MainActivity extends Activity {
     private void wireFocus() {
         if (pills.isEmpty()) return;
         int d = dockCards.size(), g = gridCards.size();
-        int rc = recentCards.size(), pc = progressCards.size();
+        int rc = recentCards.size(), pc = progressCards.size(), dc = discoverCards.size();
         boolean np = nowPlayingRow != null && nowPlayingRow.getVisibility() == View.VISIBLE;
         boolean npButtonsOn = np && npButtons != null && npButtons.getVisibility() == View.VISIBLE;
         // Entering the now playing card lands on play/pause when the controls are available.
@@ -1426,6 +1463,7 @@ public class MainActivity extends Activity {
             c.setNextFocusRightId(i == d - 1 ? c.getId() : dockCards.get(i + 1).getId());
             c.setNextFocusDownId(pc > 0 ? progressCards.get(Math.min(i, pc - 1)).getId()
                     : rc > 0 ? recentCards.get(Math.min(i, rc - 1)).getId()
+                    : dc > 0 ? discoverCards.get(Math.min(i, dc - 1)).getId()
                     : g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
         }
         if (np) {
@@ -1454,7 +1492,8 @@ public class MainActivity extends Activity {
             View c = recentCards.get(i);
             c.setNextFocusUpId(pc > 0 ? progressCards.get(Math.min(i, pc - 1)).getId()
                     : d > 0 ? dockCards.get(Math.min(i, d - 1)).getId() : topId);
-            c.setNextFocusDownId(g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
+            c.setNextFocusDownId(dc > 0 ? discoverCards.get(Math.min(i, dc - 1)).getId()
+                    : g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
             c.setNextFocusLeftId(i == 0 ? c.getId() : recentCards.get(i - 1).getId());
             c.setNextFocusRightId(i == rc - 1 ? c.getId() : recentCards.get(i + 1).getId());
         }
@@ -1462,15 +1501,26 @@ public class MainActivity extends Activity {
             View c = progressCards.get(i);
             c.setNextFocusUpId(d > 0 ? dockCards.get(Math.min(i, d - 1)).getId() : topId);
             c.setNextFocusDownId(rc > 0 ? recentCards.get(Math.min(i, rc - 1)).getId()
+                    : dc > 0 ? discoverCards.get(Math.min(i, dc - 1)).getId()
                     : g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
             c.setNextFocusLeftId(i == 0 ? c.getId() : progressCards.get(i - 1).getId());
             c.setNextFocusRightId(i == pc - 1 ? c.getId() : progressCards.get(i + 1).getId());
+        }
+        for (int i = 0; i < dc; i++) {
+            View c = discoverCards.get(i);
+            c.setNextFocusUpId(rc > 0 ? recentCards.get(Math.min(i, rc - 1)).getId()
+                    : pc > 0 ? progressCards.get(Math.min(i, pc - 1)).getId()
+                    : d > 0 ? dockCards.get(Math.min(i, d - 1)).getId() : topId);
+            c.setNextFocusDownId(g > 0 ? gridCards.get(Math.min(i, g - 1)).getId() : c.getId());
+            c.setNextFocusLeftId(i == 0 ? c.getId() : discoverCards.get(i - 1).getId());
+            c.setNextFocusRightId(i == dc - 1 ? c.getId() : discoverCards.get(i + 1).getId());
         }
         int lastRow = (g - 1) / cols;
         for (int j = 0; j < g; j++) {
             View c = gridCards.get(j);
             int r = j / cols, col = j % cols;
             c.setNextFocusUpId(r != 0 ? gridCards.get(j - cols).getId()
+                    : dc > 0 ? discoverCards.get(Math.min(col, dc - 1)).getId()
                     : rc > 0 ? recentCards.get(Math.min(col, rc - 1)).getId()
                     : pc > 0 ? progressCards.get(Math.min(col, pc - 1)).getId()
                     : d > 0 ? dockCards.get(Math.min(col, d - 1)).getId() : topId);
@@ -1939,6 +1989,45 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String readFile(java.io.File f) {
+        try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toString("UTF-8");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void writeFile(java.io.File f, String text) {
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+            out.write(text.getBytes("UTF-8"));
+        } catch (Exception ignored) { }
+    }
+
+    private String getJsonRaw(String url) {
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(12000);
+            c.setInstanceFollowRedirects(true);
+            try (java.io.InputStream in = c.getInputStream()) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                return out.toString("UTF-8");
+            }
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     private JSONObject getJson(String url) throws Exception {
         java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
         c.setConnectTimeout(6000);
@@ -2357,6 +2446,179 @@ public class MainActivity extends Activity {
     }
 
     /** Opens the Google Assistant voice overlay. */
+    // ---------------------------------------------------------------- public catalog row (Stremio)
+
+    private final Runnable discoverLoad = this::loadDiscoverRow;
+
+    /** Cache for 12 hours: the catalog changes slowly and the row must not cost a fetch per resume. */
+    private void loadDiscoverRow() {
+        if (!stremioRow || stremioCatalog.isEmpty()) return;
+        if (!discoverItems.isEmpty()
+                && SystemClock.elapsedRealtime() - discoverFetchedAt < 12L * 3600 * 1000) return;
+        final String catalog = stremioCatalog;
+        io.execute(() -> {
+            final List<StremioClient.Item> items = fetchCatalog(catalog);
+            for (StremioClient.Item it : items) {
+                if (it.poster != null) it.poster = downloadPoster(it.poster);
+            }
+            runOnUiThread(() -> {
+                if (isDestroyed() || items.isEmpty()) return;
+                discoverFetchedAt = SystemClock.elapsedRealtime();
+                discoverItems.clear();
+                discoverItems.addAll(items);
+                applyDiscover();
+                wireFocus();
+            });
+        });
+    }
+
+    private List<StremioClient.Item> fetchCatalog(String catalog) {
+        try {
+            java.io.File f = new java.io.File(getFilesDir(), "catalog_"
+                    + catalog.replace('/', '_') + ".json");
+            String json = null;
+            if (f.isFile() && System.currentTimeMillis() - f.lastModified() < 12L * 3600 * 1000) {
+                json = readFile(f);
+            }
+            if (json == null) {
+                json = getJsonRaw(StremioClient.url(catalog));
+                if (json != null) writeFile(f, json);
+            }
+            return json == null ? new ArrayList<>() : StremioClient.parse(json, catalog);
+        } catch (RuntimeException e) {
+            return new ArrayList<>();
+        }
+    }
+
+    /** Downloads and downscales a poster; returns a local path or null. */
+    private String downloadPoster(String url) {
+        String key = String.valueOf(url.hashCode());
+        java.io.File f = new java.io.File(getFilesDir(), "poster_" + key + ".jpg");
+        try {
+            if (!f.isFile() || f.length() == 0) downloadTo(url, f);
+            return f.length() > 0 ? f.getAbsolutePath() : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private Bitmap posterBitmap(String path, String key) {
+        Bitmap cached = posterCache.get(key);
+        if (cached != null) return cached;
+        if (path == null) return null;
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inPreferredConfig = Bitmap.Config.RGB_565;
+        o.inSampleSize = 2;
+        Bitmap bm = BitmapFactory.decodeFile(path, o);
+        if (bm != null && posterCache.size() < 40) posterCache.put(key, bm);
+        return bm;
+    }
+
+    /** UI thread: build the poster row from {@link #discoverItems}. */
+    private void applyDiscover() {
+        discoverList.removeAllViews();
+        discoverCards.clear();
+        for (int i = 0; i < discoverItems.size(); i++) {
+            StremioClient.Item it = discoverItems.get(i);
+            View tile = discoverTile(it);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(132), -2);
+            p.setMargins(i == 0 ? 0 : dp(10), 0, 0, 0);
+            discoverList.addView(tile, p);
+        }
+        boolean has = !discoverItems.isEmpty();
+        discoverScroll.setVisibility(has ? View.VISIBLE : View.GONE);
+        discoverLabel.setVisibility(has ? View.VISIBLE : View.GONE);
+    }
+
+    private View discoverTile(StremioClient.Item it) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setClipChildren(false);
+        box.setClipToPadding(false);
+
+        AspectFrame card = new AspectFrame(this);
+        card.setAspect(3f / 2f);   // 2:3 poster
+        card.setId(View.generateViewId());
+        card.setFocusable(true);
+        card.setClickable(true);
+        card.setContentDescription(it.name);
+        card.setClipToOutline(true);
+        card.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(10));
+            }
+        });
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF1C1C1E);
+        card.setBackground(bg);
+
+        Bitmap poster = posterBitmap(it.poster, it.id);
+        if (poster != null) {
+            ImageView img = new ImageView(this);
+            img.setImageBitmap(poster);
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            card.addView(img, new FrameLayout.LayoutParams(-1, -1));
+        } else {
+            TextView initial = text(26, "sans-serif-medium", 0x66FFFFFF);
+            initial.setText(it.name.isEmpty() ? "?" : it.name.substring(0, 1).toUpperCase(Locale.getDefault()));
+            initial.setGravity(Gravity.CENTER);
+            card.addView(initial, new FrameLayout.LayoutParams(-1, -1));
+        }
+
+        GradientDrawable ring = new GradientDrawable();
+        ring.setCornerRadius(dp(10));
+        ring.setStroke(dp(2), 0xE6FFFFFF);
+        View shine = new View(this);
+        shine.setBackground(ring);
+        shine.setAlpha(0f);
+        card.addView(shine, new FrameLayout.LayoutParams(-1, -1));
+
+        box.addView(card, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView label = text(11, "sans-serif-medium", Color.WHITE);
+        label.setText(it.name);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+        label.setMarqueeRepeatLimit(-1);
+        label.setGravity(Gravity.CENTER);
+        box.addView(label, llp(-1, -2, 0, dp(8), 0, 0));
+        if (it.sub != null && !it.sub.isEmpty()) {
+            TextView sub = text(10, "sans-serif", 0xB3FFFFFF);
+            sub.setText(it.sub);
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            sub.setGravity(Gravity.CENTER);
+            box.addView(sub, llp(-1, -2, 0, dp(1), 0, 0));
+        }
+
+        card.setOnClickListener(v -> openDiscover(it));
+        card.setOnFocusChangeListener((v, has) -> {
+            float sc = has ? 1.1f : 1f;
+            v.animate().scaleX(sc).scaleY(sc).translationZ(has ? dp(14) : 0)
+                    .setInterpolator(has ? new OvershootInterpolator(1.8f) : new DecelerateInterpolator())
+                    .setDuration(has ? 320 : 200).start();
+            shine.animate().alpha(has ? 1f : 0f).setDuration(160).start();
+            label.setSelected(has);
+            if (!has) return;
+            lastFocusedId = v.getId();
+            fadeGlow(0.35f);
+            title.animate().alpha(0f).setDuration(200).start();
+            scrollToRow(box);
+        });
+
+        discoverCards.add(card);
+        return box;
+    }
+
+    /** Deep link into Stremio; if no app claims it, open the app itself. */
+    private void openDiscover(StremioClient.Item it) {
+        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(StremioClient.detailUri(it)))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (launch(view)) return;
+        if (isInstalled("com.stremio.one")) openPackage("com.stremio.one");
+        else toast("Stremio não está instalado");
+    }
+
     // ---------------------------------------------------------------- ask AI
 
     /** ✦ pill: voice question, then an OpenAI-compatible endpoint. Text input as a fallback. */
@@ -2816,10 +3078,12 @@ public class MainActivity extends Activity {
 
     /** 16:9 container. */
     static final class AspectFrame extends FrameLayout {
+        private float heightRatio = 9f / 16f;   // width * ratio = height
         AspectFrame(Context c) { super(c); }
+        void setAspect(float heightPerWidth) { heightRatio = heightPerWidth; requestLayout(); }
         @Override protected void onMeasure(int w, int h) {
             int width = MeasureSpec.getSize(w);
-            super.onMeasure(w, MeasureSpec.makeMeasureSpec(width * 9 / 16, MeasureSpec.EXACTLY));
+            super.onMeasure(w, MeasureSpec.makeMeasureSpec((int) (width * heightRatio), MeasureSpec.EXACTLY));
         }
     }
 

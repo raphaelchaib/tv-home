@@ -222,6 +222,24 @@ Press **✦ IA**, ask out loud; the answer appears and is spoken. Delete the fil
 pill then shows the setup instructions). A plain-HTTP endpoint on the LAN also works, because the
 manifest sets `usesCleartextTraffic`.
 
+## 8c. Stremio (optional)
+
+The poster row ("EM ALTA AGORA") reads the public Cinemeta catalogs and needs no account. To open a
+title, the app must be installed — Stremio is not on Google Play, so sideload the TV build:
+
+```bash
+adb -s $D shell getprop ro.product.cpu.abi          # armeabi-v7a on the Philips/KTC
+# pick the matching APK from https://www.stremio.com/downloads (Android TV build)
+adb -s $D push stremio-tv.apk /data/local/tmp/stremio.apk
+adb -s $D shell 'pm install -r /data/local/tmp/stremio.apk'
+```
+
+Then log in on the TV (QR code / `link.stremio.com/XXXX`). The row's click uses
+`stremio://detail/<type>/<imdb_id>`, which Stremio TV declares for `VIEW`.
+
+Change the catalog in `config.xml`: `stremio_catalog` = `movie/top`, `series/top`,
+`movie/imdbRating`, `series/imdbRating`, `movie/year`, `series/year`.
+
 ## 9. Record the model
 
 Add `examples/<vendor>-<model>/debloat.txt` and a short note with the profile (SoC, Android version,
@@ -282,7 +300,10 @@ panel/render size, live TV package). The next setup starts from that instead of 
     list through `MediaStore` and open the `content://` URI.
 25. **Cleartext HTTP is blocked** (targetSdk ≥ 28): a LAN LLM endpoint fails with a bare `IOException`
     until `android:usesCleartextTraffic="true"`.
-26. **`adb push` into `/sdcard` gives the file the shell uid**; the app cannot read it unless it is
+26. **`adb install` of a big APK over Wi-Fi can drop the device** (`device offline`, empty error).
+    Push it first and install locally: `adb push x.apk /data/local/tmp/` then
+    `pm install -r /data/local/tmp/x.apk`. 87 MB went through in 27 s this way.
+27. **`adb push` into `/sdcard` gives the file the shell uid**; the app cannot read it unless it is
     world-readable. `/sdcard/Android/data/<pkg>/files/` is the folder that works for config files
     (that is where `ai.json` goes).
 

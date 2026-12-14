@@ -47,6 +47,12 @@
     <string name="ai_endpoint" translatable="false"></string>
     <string name="ai_model" translatable="false"></string>
 
+    <!-- Extra row of public Stremio catalogs (Cinemeta, no account). Catalog ids:
+         movie/top, series/top, movie/imdbRating, series/imdbRating, movie/year, series/year.
+         Empty or false hides the row. Needs INTERNET; cached for 12 hours. -->
+    <bool name="stremio_row">true</bool>
+    <string name="stremio_catalog" translatable="false">movie/top</string>
+
     <!-- Full-screen clock over the photo after N idle minutes; 0 disables it. -->
     <integer name="screensaver_minutes">10</integer>
 
