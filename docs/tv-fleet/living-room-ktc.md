@@ -14,13 +14,13 @@ this page is the operational record: what is on the TV and how to put it back.
 | panel | 1920×1080 physical, render override 1280×720 | `wm size` / `wm density` |
 | connection | `192.168.0.75:5555` (DHCP — re-read before every session) | `adb devices -l` |
 | stock HOME | `com.google.android.apps.tv.launcherx/.home.HomeActivity` | `resolve-activity … HOME` before the takeover |
-| launcher | `com.mihir.tvhome` **1.4** (`versionCode` 4) — release `v0.5.0` | `dumpsys package com.mihir.tvhome` |
+| launcher | `com.mihir.tvhome` **1.5** (`versionCode` 5) — release `v0.6.0` | `dumpsys package com.mihir.tvhome` |
 | config profile | repo `launcher/res/values/config.xml` (reference device: no per-device override) | — |
 | debloat list | [`examples/ktc-philips-2k-22gv1/debloat.txt`](../../examples/ktc-philips-2k-22gv1/debloat.txt), 13 packages | `pm list packages -d \| wc -l` → 13 |
 | MCP | **on** (`:8765`, bearer token stored on the device, code shown on the TV) | `curl http://192.168.0.75:8765/` |
 | accessibility | **on** — `com.mihir.tvhome/com.mihir.tvhome.TvAccessibilityService` | `settings get secure enabled_accessibility_services` |
 | measurements | PSS **28–53 MB** (bitmap-dependent), Java heap **2.3–3.6 MB**, cold start **168–197 ms**, idle **0 frames** | `dumpsys meminfo`, `logcat -b events`, `dumpsys gfxinfo` |
-| last verified | **2026-12-13** (1.4, dock folders) | this session |
+| last verified | **2026-12-13** (1.5, launcher modes + profile shortcut) | this session |
 
 ## Grants applied (repeat after every reinstall)
 
@@ -59,11 +59,14 @@ Two separate things:
 
 - **Android users**: not switchable — `dumpsys user` reports `Supports switchable users: false` and
   `am switch-user 10` fails with `Cannot switch to User #10: not supported`.
+- **Launcher modes ("perfis")**: one mode "Principal" (dock 4, no hidden apps, no PIN). Modes are the
+  launcher's own separation (dock + hidden apps + PIN); audit with the MCP tool `profiles_status`.
 - **Google TV account profiles**: **available** through the stock launcher's chooser
   (`com.google.android.apps.tv.launcherx/.profile.chooser.ProfileChooserActivity`). Two accounts are
   on the TV (`raphachaib@`, `carlosatg@`).
 
-Switching is `tools/profiles.sh` (enable stock launcher → chooser → pick/Back → disable → Home). The
+Switching is `tools/profiles.command` (double-click) or `tools/profiles.sh` (enable stock launcher →
+chooser → pick/Back → disable → Home). The
 stock launcher stays **disabled** by default: while enabled it takes HOME on this image (~100 MB PSS)
 regardless of the role holder.
 
